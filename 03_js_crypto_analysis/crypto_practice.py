@@ -11,8 +11,8 @@ import json
 
 from Crypto.Cipher import AES, PKCS1_v1_5
 from Crypto.PublicKey import RSA
-from Crypto.Util.Padding import pad, unpad
 from Crypto.Random import get_random_bytes
+from Crypto.Util.Padding import pad, unpad
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +223,7 @@ def real_world_login_encryption():
         "hash": integrity_hash,
         "timestamp": server_timestamp,
     }
-    print(f"\n최종 전송 payload:")
+    print("\n최종 전송 payload:")
     print(json.dumps(final_payload, indent=2)[:200] + "...")
 
 
