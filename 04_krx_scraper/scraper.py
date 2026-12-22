@@ -32,6 +32,7 @@ from typing import ClassVar
 
 import requests
 from bs4 import BeautifulSoup
+from report_generator import generate_screener_html
 
 logging.basicConfig(
     level=logging.INFO,
@@ -386,6 +387,14 @@ def main(argv: list[str] | None = None):
         default=None,
         help="시장별 최대 수집 페이지 수 (테스트용)",
     )
+    parser.add_argument(
+        "--html-report",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PATH",
+        help="수집 후 인터랙티브 HTML 스크리너 리포트 생성 (경로 미지정 시 output/screener_report_{YYYYMMDD}.html)",
+    )
     args = parser.parse_args(argv)
 
     scraper = NaverFinanceScraper()
@@ -429,6 +438,11 @@ def main(argv: list[str] | None = None):
     today = datetime.now().astimezone().strftime("%Y%m%d")
     scraper.save_to_csv(all_stocks, os.path.join(output_dir, f"market_data_{today}.csv"))
     scraper.save_to_json(all_stocks, os.path.join(output_dir, f"market_data_{today}.json"))
+
+    if args.html_report is not None:
+        report_path = args.html_report or os.path.join(output_dir, f"screener_report_{today}.html")
+        generate_screener_html(all_stocks, output_path=report_path)
+        print(f"HTML 리포트 저장: {report_path}")
 
     print(f"\n저장 완료: output/market_data_{today}.csv / .json")
     return all_stocks
