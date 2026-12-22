@@ -60,6 +60,28 @@ class StockData:
 
 
 # ---------------------------------------------------------------------------
+# 비동기 요청 속도 제한기
+# ---------------------------------------------------------------------------
+class _AsyncRateLimiter:
+    """여러 코루틴 워커 간 요청 시작 시각을 최소 간격으로 직렬화."""
+
+    def __init__(self, min_interval: float) -> None:
+        self._min_interval = max(0.0, min_interval)
+        self._lock = asyncio.Lock()
+        self._next_allowed = 0.0
+
+    async def acquire(self) -> None:
+        if self._min_interval <= 0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            while now < self._next_allowed:
+                await asyncio.sleep(self._next_allowed - now)
+                now = time.monotonic()
+            self._next_allowed = now + self._min_interval
+
+
+# ---------------------------------------------------------------------------
 # 스크래퍼
 # ---------------------------------------------------------------------------
 class NaverFinanceScraper:
@@ -139,12 +161,15 @@ class NaverFinanceScraper:
         market: str = "KOSPI",
         max_pages: int | None = None,
         max_concurrency: int = 4,
+        _rate_limiter: _AsyncRateLimiter | None = None,
     ) -> list[StockData]:
-        """asyncio.Semaphore와 polite delay를 적용한 특정 시장 동시 수집."""
+        """asyncio.Semaphore와 공유 rate limiter를 적용한 특정 시장 동시 수집."""
         if max_concurrency < 1:
             raise ValueError("max_concurrency는 1 이상이어야 합니다.")
 
+        rate_limiter = _rate_limiter or _AsyncRateLimiter(self.REQUEST_DELAY)
         sosok = self.MARKETS[market]
+        await rate_limiter.acquire()
         total_pages = await asyncio.to_thread(self._get_total_pages, sosok)
         if max_pages:
             total_pages = min(total_pages, max_pages)
@@ -155,12 +180,11 @@ class NaverFinanceScraper:
 
         async def _fetch_page(page: int) -> tuple[int, list[StockData]]:
             async with semaphore:
+                await rate_limiter.acquire()
                 url = f"{self.BASE_URL}/sise/sise_market_sum.naver?sosok={sosok}&page={page}"
                 resp = await asyncio.to_thread(self._request_with_retry, url)
                 stocks = self._parse_market_page(resp.text, market)
                 logger.info(f"  [{market}] {page}/{total_pages}p -> {len(stocks)}종목")
-                if self.REQUEST_DELAY > 0:
-                    await asyncio.sleep(self.REQUEST_DELAY)
                 return page, stocks
 
         page_results = await asyncio.gather(
@@ -179,12 +203,14 @@ class NaverFinanceScraper:
         max_concurrency: int = 4,
     ) -> list[StockData]:
         """KOSPI + KOSDAQ 전종목 비동기 동시 수집."""
+        rate_limiter = _AsyncRateLimiter(self.REQUEST_DELAY)
         all_stocks: list[StockData] = []
         for market in self.MARKETS:
             stocks = await self.async_scrape_market(
                 market=market,
                 max_pages=max_pages,
                 max_concurrency=max_concurrency,
+                _rate_limiter=rate_limiter,
             )
             all_stocks.extend(stocks)
         return all_stocks

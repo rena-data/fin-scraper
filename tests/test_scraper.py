@@ -1,6 +1,8 @@
 import asyncio
 import csv
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -179,6 +181,47 @@ def test_async_scrape_all_preserves_order_and_respects_concurrency(monkeypatch):
     stocks = asyncio.run(scraper.async_scrape_all(max_pages=2, max_concurrency=2))
     assert [s.code for s in stocks] == ["000001", "000002", "100001", "100002"]
     assert [s.market for s in stocks] == ["KOSPI", "KOSPI", "KOSDAQ", "KOSDAQ"]
+
+
+def test_async_scrape_market_spaces_request_starts_with_overlap(monkeypatch):
+    scraper = NaverFinanceScraper()
+    delay = 0.05
+    scraper.REQUEST_DELAY = delay
+
+    start_times: list[float] = []
+    in_flight = 0
+    max_in_flight = 0
+    state_lock = threading.Lock()
+
+    def fake_request(url: str):
+        nonlocal in_flight, max_in_flight
+        now = time.monotonic()
+        with state_lock:
+            start_times.append(now)
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+        try:
+            # 응답 지연을 delay보다 길게 두어 동시 워커의 in-flight 중첩을 검증
+            time.sleep(delay * 2.5)
+        finally:
+            with state_lock:
+                in_flight -= 1
+        return SimpleNamespace(text=SAMPLE_MARKET_HTML)
+
+    monkeypatch.setattr(scraper, "_request_with_retry", fake_request)
+
+    stocks = asyncio.run(scraper.async_scrape_market("KOSPI", max_pages=4, max_concurrency=4))
+    assert len(stocks) == 12  # 4 pages * 3 sample stocks
+
+    # _get_total_pages(1회) + 4페이지 = 총 5회 요청
+    assert len(start_times) == 5
+    start_times.sort()
+    gaps = [b - a for a, b in zip(start_times, start_times[1:])]
+    for gap in gaps:
+        assert gap >= delay * 0.8, f"요청 시작 간격이 설정값({delay}s)보다 짧습니다: {gap:.4f}s"
+
+    # Semaphore(4) 범위 내에서 요청 간 in-flight 중첩이 실제로 발생해야 함
+    assert max_in_flight >= 2
 
 
 def test_async_scrape_market_rejects_invalid_concurrency():
