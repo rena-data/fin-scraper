@@ -100,7 +100,7 @@ def redirect_analysis():
 
     # 전체 리다이렉트 체인 확인
     resp = requests.get("https://httpbin.org/redirect/2")
-    print(f"\n리다이렉트 체인:")
+    print("\n리다이렉트 체인:")
     for i, r in enumerate(resp.history):
         print(f"  {i+1}. {r.status_code} -> {r.headers.get('Location')}")
     print(f"  최종: {resp.status_code} {resp.url}")

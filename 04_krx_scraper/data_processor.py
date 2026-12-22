@@ -6,18 +6,28 @@
 
 분석 항목:
 1. 시가총액 TOP 30
-2. PER 기준 저평가 종목 스크리닝
-3. ROE 기준 고수익 종목 스크리닝
+2. PER 기준 저평가 종목 스크리닝 (결측치 None 및 적자 PER<=0 제외)
+3. ROE 기준 고수익 종목 스크리닝 (결측치 None 제외)
 4. 외국인 보유비율 TOP 종목
 5. 시장별 요약 통계
 """
 
-import json
 import csv
+import json
 import os
 import sys
-from dataclasses import dataclass
-from datetime import datetime
+
+
+def _is_positive(value: float | None) -> bool:
+    """결측치(None)가 아닌 양수인지 판별."""
+    return value is not None and value > 0
+
+
+def _fmt_metric(value: float | None, decimals: int = 2, empty: str = "-") -> str:
+    """결측치(None)를 안전하게 포맷팅."""
+    if value is None:
+        return empty
+    return f"{value:.{decimals}f}"
 
 
 def load_data(filepath: str) -> list[dict]:
@@ -58,9 +68,9 @@ def analyze_market_summary(stocks: list[dict]):
         info["count"] += 1
         info["total_cap"] += s["market_cap"]
         info["total_volume"] += s["volume"]
-        if s["per"] > 0:
+        if _is_positive(s.get("per")):
             info["pers"].append(s["per"])
-        if s["roe"] > 0:
+        if _is_positive(s.get("roe")):
             info["roes"].append(s["roe"])
 
     headers = ["시장", "종목수", "총시가총액(조)", "총거래량", "평균PER", "평균ROE"]
@@ -88,6 +98,8 @@ def top_by_market_cap(stocks: list[dict], n: int = 30) -> list[dict]:
     widths = [6, 16, 8, 8, 12, 14, 8, 8]
     rows = []
     for i, s in enumerate(sorted_stocks, 1):
+        per_val = s.get("per")
+        roe_val = s.get("roe")
         rows.append([
             i,
             s["name"],
@@ -95,20 +107,21 @@ def top_by_market_cap(stocks: list[dict], n: int = 30) -> list[dict]:
             s["market"],
             f"{s['price']:,}",
             f"{s['market_cap']:,}",
-            f"{s['per']:.1f}" if s["per"] > 0 else "-",
-            f"{s['roe']:.1f}" if s["roe"] > 0 else "-",
+            _fmt_metric(per_val, decimals=1) if _is_positive(per_val) else "-",
+            _fmt_metric(roe_val, decimals=1) if _is_positive(roe_val) else "-",
         ])
     print_table(f"시가총액 TOP {n}", headers, rows, widths)
     return sorted_stocks
 
 
 def screen_low_per(stocks: list[dict], max_per: float = 10.0, min_cap: int = 10000) -> list[dict]:
-    """저PER 종목 스크리닝 (시가총액 1조 이상)."""
+    """저PER 종목 스크리닝 (시가총액 1조 이상, 결측치 None 및 PER<=0 제외)."""
     filtered = [
         s for s in stocks
-        if 0 < s["per"] <= max_per
+        if _is_positive(s.get("per"))
+        and s["per"] <= max_per
         and s["market_cap"] >= min_cap
-        and s["roe"] > 0
+        and _is_positive(s.get("roe"))
     ]
     filtered.sort(key=lambda s: s["per"])
     top = filtered[:20]
@@ -120,20 +133,21 @@ def screen_low_per(stocks: list[dict], max_per: float = 10.0, min_cap: int = 100
         rows.append([
             s["name"], s["code"], s["market"],
             f"{s['price']:,}", f"{s['market_cap']:,}",
-            f"{s['per']:.2f}", f"{s['roe']:.2f}",
+            _fmt_metric(s.get("per")), _fmt_metric(s.get("roe")),
             f"{s['change_pct']:+.2f}%",
         ])
-    print_table(f"저PER 종목 (PER<={max_per}, 시총>=1조)", headers, rows, widths)
+    print_table(f"저PER 종목 (0<PER<={max_per}, 시총>=1조)", headers, rows, widths)
     return filtered
 
 
 def screen_high_roe(stocks: list[dict], min_roe: float = 15.0, min_cap: int = 5000) -> list[dict]:
-    """고ROE 종목 스크리닝 (시가총액 5천억 이상)."""
+    """고ROE 종목 스크리닝 (시가총액 5천억 이상, 결측치 None 제외)."""
     filtered = [
         s for s in stocks
-        if s["roe"] >= min_roe
+        if s.get("roe") is not None
+        and s["roe"] >= min_roe
         and s["market_cap"] >= min_cap
-        and s["per"] > 0
+        and _is_positive(s.get("per"))
     ]
     filtered.sort(key=lambda s: s["roe"], reverse=True)
     top = filtered[:20]
@@ -145,8 +159,8 @@ def screen_high_roe(stocks: list[dict], min_roe: float = 15.0, min_cap: int = 50
         rows.append([
             s["name"], s["code"], s["market"],
             f"{s['price']:,}", f"{s['market_cap']:,}",
-            f"{s['per']:.2f}", f"{s['roe']:.2f}",
-            f"{s['foreign_ratio']:.2f}",
+            _fmt_metric(s.get("per")), _fmt_metric(s.get("roe")),
+            _fmt_metric(s.get("foreign_ratio")),
         ])
     print_table(f"고ROE 종목 (ROE>={min_roe}%, 시총>=5천억)", headers, rows, widths)
     return filtered
@@ -154,7 +168,11 @@ def screen_high_roe(stocks: list[dict], min_roe: float = 15.0, min_cap: int = 50
 
 def top_foreign_ratio(stocks: list[dict], min_cap: int = 5000, n: int = 20) -> list[dict]:
     """외국인 보유비율 TOP N (시가총액 5천억 이상)."""
-    filtered = [s for s in stocks if s["market_cap"] >= min_cap and s["foreign_ratio"] > 0]
+    filtered = [
+        s for s in stocks
+        if s["market_cap"] >= min_cap
+        and _is_positive(s.get("foreign_ratio"))
+    ]
     filtered.sort(key=lambda s: s["foreign_ratio"], reverse=True)
     top = filtered[:n]
 
@@ -165,8 +183,9 @@ def top_foreign_ratio(stocks: list[dict], min_cap: int = 5000, n: int = 20) -> l
         rows.append([
             s["name"], s["code"], s["market"],
             f"{s['price']:,}", f"{s['market_cap']:,}",
-            f"{s['foreign_ratio']:.2f}", f"{s['per']:.2f}",
-            f"{s['roe']:.2f}",
+            _fmt_metric(s.get("foreign_ratio")),
+            _fmt_metric(s.get("per")),
+            _fmt_metric(s.get("roe")),
         ])
     print_table(f"외국인 보유비율 TOP {n} (시총>=5천억)", headers, rows, widths)
     return filtered
@@ -175,7 +194,7 @@ def top_foreign_ratio(stocks: list[dict], min_cap: int = 5000, n: int = 20) -> l
 def save_screening_csv(stocks: list[dict], filepath: str, label: str):
     """스크리닝 결과를 CSV로 저장."""
     fieldnames = ["code", "name", "market", "price", "change_pct",
-                   "market_cap", "per", "roe", "foreign_ratio", "volume"]
+                  "market_cap", "per", "roe", "foreign_ratio", "volume"]
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()

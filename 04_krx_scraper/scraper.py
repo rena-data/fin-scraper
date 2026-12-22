@@ -18,13 +18,17 @@ GET /sise/sise_market_sum.naver?sosok={0|1}&page={N}
   -> 종목코드, 종목명, 현재가, 등락률, 시가총액, PER, ROE 등 추출
 """
 
+import argparse
+import asyncio
 import csv
 import json
 import logging
+import os
 import re
 import time
-from dataclasses import dataclass, asdict, field
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from typing import ClassVar
 
 import requests
 from bs4 import BeautifulSoup
@@ -41,18 +45,18 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 @dataclass
 class StockData:
-    code: str           # 종목코드 (e.g. "005930")
-    name: str           # 종목명
-    market: str         # KOSPI / KOSDAQ
-    price: int          # 현재가
-    change: int         # 전일비 (부호 포함)
-    change_pct: float   # 등락률 (%)
-    market_cap: int     # 시가총액 (억원)
-    shares: int         # 상장주식수
-    foreign_ratio: float  # 외국인비율 (%)
-    volume: int         # 거래량
-    per: float          # PER
-    roe: float          # ROE (%)
+    code: str               # 종목코드 (e.g. "005930")
+    name: str               # 종목명
+    market: str             # KOSPI / KOSDAQ
+    price: int              # 현재가
+    change: int             # 전일비 (부호 포함)
+    change_pct: float       # 등락률 (%)
+    market_cap: int         # 시가총액 (억원)
+    shares: int             # 상장주식수
+    foreign_ratio: float    # 외국인비율 (%)
+    volume: int             # 거래량
+    per: float | None       # PER (결측치 N/A -> None)
+    roe: float | None       # ROE (%) (결측치 N/A -> None)
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +70,7 @@ class NaverFinanceScraper:
     - requests.Session으로 쿠키/헤더 자동 관리
     - 요청 간 딜레이 (서버 부하 방지 + 차단 방지)
     - 재시도 로직 (네트워크 오류 대응)
+    - asyncio + Semaphore 기반 동시 수집 지원 (async_scrape_all)
     - 구조화된 데이터 모델 (dataclass)
     """
 
@@ -74,7 +79,7 @@ class NaverFinanceScraper:
     RETRY_DELAY = 2
     REQUEST_DELAY = 0.3  # 요청 간 간격 (초)
 
-    MARKETS = {
+    MARKETS: ClassVar[dict[str, int]] = {
         "KOSPI": 0,
         "KOSDAQ": 1,
     }
@@ -92,7 +97,7 @@ class NaverFinanceScraper:
             "Referer": "https://finance.naver.com/sise/",
         })
 
-    # ----- 데이터 수집 -----
+    # ----- 데이터 수집 (동기) -----
 
     def scrape_market(self, market: str = "KOSPI", max_pages: int | None = None) -> list[StockData]:
         """특정 시장의 시가총액 순위 전종목 수집."""
@@ -124,6 +129,63 @@ class NaverFinanceScraper:
         all_stocks: list[StockData] = []
         for market in self.MARKETS:
             stocks = self.scrape_market(market, max_pages)
+            all_stocks.extend(stocks)
+        return all_stocks
+
+    # ----- 데이터 수집 (비동기 / 동시성 제어) -----
+
+    async def async_scrape_market(
+        self,
+        market: str = "KOSPI",
+        max_pages: int | None = None,
+        max_concurrency: int = 4,
+    ) -> list[StockData]:
+        """asyncio.Semaphore와 polite delay를 적용한 특정 시장 동시 수집."""
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency는 1 이상이어야 합니다.")
+
+        sosok = self.MARKETS[market]
+        total_pages = await asyncio.to_thread(self._get_total_pages, sosok)
+        if max_pages:
+            total_pages = min(total_pages, max_pages)
+
+        logger.info(f"[{market}] 비동기 수집 시작: 총 {total_pages}페이지 (동시성={max_concurrency})")
+
+        semaphore = asyncio.Semaphore(max_concurrency)
+
+        async def _fetch_page(page: int) -> tuple[int, list[StockData]]:
+            async with semaphore:
+                url = f"{self.BASE_URL}/sise/sise_market_sum.naver?sosok={sosok}&page={page}"
+                resp = await asyncio.to_thread(self._request_with_retry, url)
+                stocks = self._parse_market_page(resp.text, market)
+                logger.info(f"  [{market}] {page}/{total_pages}p -> {len(stocks)}종목")
+                if self.REQUEST_DELAY > 0:
+                    await asyncio.sleep(self.REQUEST_DELAY)
+                return page, stocks
+
+        page_results = await asyncio.gather(
+            *(_fetch_page(page) for page in range(1, total_pages + 1))
+        )
+        page_results.sort(key=lambda item: item[0])
+
+        all_stocks: list[StockData] = []
+        for _, stocks in page_results:
+            all_stocks.extend(stocks)
+        return all_stocks
+
+    async def async_scrape_all(
+        self,
+        max_pages: int | None = None,
+        max_concurrency: int = 4,
+    ) -> list[StockData]:
+        """KOSPI + KOSDAQ 전종목 비동기 동시 수집."""
+        all_stocks: list[StockData] = []
+        for market in self.MARKETS:
+            stocks = await self.async_scrape_market(
+                market=market,
+                max_pages=max_pages,
+                max_concurrency=max_concurrency,
+            )
             all_stocks.extend(stocks)
         return all_stocks
 
@@ -182,19 +244,31 @@ class NaverFinanceScraper:
             cleaned = re.sub(r"[^\d]", "", text)
             return int(cleaned) if cleaned else 0
 
-        def parse_float(text: str) -> float:
-            cleaned = re.sub(r"[^\d.\-]", "", text)
-            if not cleaned or text.strip() == "N/A":
-                return 0.0
+        def parse_optional_float(text: str) -> float | None:
+            stripped = text.strip()
+            if not stripped or stripped.upper() in {"N/A", "NAN", "-"}:
+                return None
+            cleaned = re.sub(r"[^\d.\-]", "", stripped)
+            if not cleaned or cleaned in {"-", ".", "-."}:
+                return None
             return float(cleaned)
+
+        def parse_float(text: str) -> float:
+            val = parse_optional_float(text)
+            return val if val is not None else 0.0
 
         # 전일비 부호 판별: "상승"/"하락" 텍스트 또는 img alt
         change_raw = tds[3].get_text(strip=True)
         change_val = parse_int(change_raw)
-        is_down = "하락" in change_raw
+        is_down = "하락" in change_raw or "하한" in change_raw
+        is_up = "상승" in change_raw or "상한" in change_raw
         change_img = tds[3].find("img")
-        if change_img and "하락" in change_img.get("alt", ""):
-            is_down = True
+        if change_img:
+            alt = change_img.get("alt", "")
+            if "하락" in alt or "하한" in alt:
+                is_down = True
+            elif "상승" in alt or "상한" in alt:
+                is_up = True
         if is_down:
             change_val = -change_val
 
@@ -203,6 +277,8 @@ class NaverFinanceScraper:
         change_pct = parse_float(pct_text)
         if is_down:
             change_pct = -abs(change_pct)
+        elif is_up:
+            change_pct = abs(change_pct)
 
         return StockData(
             code=code,
@@ -215,8 +291,8 @@ class NaverFinanceScraper:
             shares=parse_int(tds[7].get_text(strip=True)),
             foreign_ratio=parse_float(tds[8].get_text(strip=True)),
             volume=parse_int(tds[9].get_text(strip=True)),
-            per=parse_float(tds[10].get_text(strip=True)),
-            roe=parse_float(tds[11].get_text(strip=True)),
+            per=parse_optional_float(tds[10].get_text(strip=True)),
+            roe=parse_optional_float(tds[11].get_text(strip=True)),
         )
 
     # ----- HTTP 통신 -----
@@ -252,7 +328,7 @@ class NaverFinanceScraper:
     @staticmethod
     def save_to_json(stocks: list[StockData], filepath: str):
         data = {
-            "collected_at": datetime.now().isoformat(),
+            "collected_at": datetime.now().astimezone().isoformat(),
             "total_count": len(stocks),
             "stocks": [asdict(s) for s in stocks],
         }
@@ -264,7 +340,28 @@ class NaverFinanceScraper:
 # ---------------------------------------------------------------------------
 # 실행
 # ---------------------------------------------------------------------------
-def main():
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(description="네이버 금융 시가총액 전종목 수집기")
+    parser.add_argument(
+        "--async",
+        dest="use_async",
+        action="store_true",
+        help="asyncio 기반 동시 수집 모드 사용",
+    )
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=4,
+        help="비동기 수집 시 최대 동시 요청 수 (기본값: 4)",
+    )
+    parser.add_argument(
+        "--max-pages",
+        type=int,
+        default=None,
+        help="시장별 최대 수집 페이지 수 (테스트용)",
+    )
+    args = parser.parse_args(argv)
+
     scraper = NaverFinanceScraper()
 
     print("=" * 60)
@@ -272,7 +369,15 @@ def main():
     print("=" * 60)
 
     # KOSPI + KOSDAQ 전종목 수집
-    all_stocks = scraper.scrape_all_markets()
+    if args.use_async:
+        all_stocks = asyncio.run(
+            scraper.async_scrape_all(
+                max_pages=args.max_pages,
+                max_concurrency=args.concurrency,
+            )
+        )
+    else:
+        all_stocks = scraper.scrape_all_markets(max_pages=args.max_pages)
 
     # 결과 요약
     kospi = [s for s in all_stocks if s.market == "KOSPI"]
@@ -287,14 +392,15 @@ def main():
     print(f"{'순위':>4} {'종목명':<14} {'현재가':>10} {'시가총액(억)':>12} {'PER':>8} {'ROE':>8}")
     print("-" * 60)
     for i, s in enumerate(top10, 1):
-        print(f"{i:>4} {s.name:<14} {s.price:>10,} {s.market_cap:>12,} {s.per:>8.2f} {s.roe:>8.2f}")
+        per_str = f"{s.per:>8.2f}" if s.per is not None else f"{'N/A':>8}"
+        roe_str = f"{s.roe:>8.2f}" if s.roe is not None else f"{'N/A':>8}"
+        print(f"{i:>4} {s.name:<14} {s.price:>10,} {s.market_cap:>12,} {per_str} {roe_str}")
 
     # 저장
-    import os
     output_dir = os.path.join(os.path.dirname(__file__), "output")
     os.makedirs(output_dir, exist_ok=True)
 
-    today = datetime.now().strftime("%Y%m%d")
+    today = datetime.now().astimezone().strftime("%Y%m%d")
     scraper.save_to_csv(all_stocks, os.path.join(output_dir, f"market_data_{today}.csv"))
     scraper.save_to_json(all_stocks, os.path.join(output_dir, f"market_data_{today}.json"))
 

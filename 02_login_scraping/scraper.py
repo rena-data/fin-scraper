@@ -25,7 +25,7 @@ import csv
 import json
 import logging
 import time
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 import requests
 from bs4 import BeautifulSoup
