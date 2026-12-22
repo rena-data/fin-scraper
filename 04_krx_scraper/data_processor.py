@@ -12,10 +12,13 @@
 5. 시장별 요약 통계
 """
 
+import argparse
 import csv
 import json
 import os
 import sys
+
+from report_generator import generate_screener_html
 
 
 def _is_positive(value: float | None) -> bool:
@@ -206,20 +209,43 @@ def save_screening_csv(stocks: list[dict], filepath: str, label: str):
 # ---------------------------------------------------------------------------
 # 메인
 # ---------------------------------------------------------------------------
-def main():
-    # 최신 JSON 파일 자동 탐색
-    output_dir = os.path.join(os.path.dirname(__file__), "output")
-    json_files = sorted(
-        [f for f in os.listdir(output_dir) if f.startswith("market_data_") and f.endswith(".json")],
-        reverse=True,
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(description="수집 데이터 가공 및 투자지표 분석 리포트 생성")
+    parser.add_argument(
+        "--input",
+        type=str,
+        default=None,
+        help="분석할 JSON 데이터 파일 경로 (미지정 시 output/ 최신 파일 자동 탐색)",
     )
+    parser.add_argument(
+        "--html-report",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="PATH",
+        help="인터랙티브 HTML 스크리너 리포트 생성 (경로 미지정 시 output/screener_report.html)",
+    )
+    args = parser.parse_args(argv)
 
-    if not json_files:
-        print("데이터 파일 없음. 먼저 scraper.py를 실행하세요.")
-        sys.exit(1)
+    output_dir = os.path.join(os.path.dirname(__file__), "output")
+    os.makedirs(output_dir, exist_ok=True)
 
-    filepath = os.path.join(output_dir, json_files[0])
-    print(f"분석 대상: {json_files[0]}")
+    if args.input:
+        filepath = args.input
+        print(f"분석 대상: {filepath}")
+    else:
+        # 최신 JSON 파일 자동 탐색
+        json_files = sorted(
+            [f for f in os.listdir(output_dir) if f.startswith("market_data_") and f.endswith(".json")],
+            reverse=True,
+        )
+
+        if not json_files:
+            print("데이터 파일 없음. 먼저 scraper.py를 실행하세요.")
+            sys.exit(1)
+
+        filepath = os.path.join(output_dir, json_files[0])
+        print(f"분석 대상: {json_files[0]}")
 
     stocks = load_data(filepath)
 
@@ -241,6 +267,11 @@ def main():
     save_screening_csv(low_per, os.path.join(output_dir, "screen_low_per.csv"), "저PER")
     save_screening_csv(high_roe, os.path.join(output_dir, "screen_high_roe.csv"), "고ROE")
     save_screening_csv(foreign[:20], os.path.join(output_dir, "screen_foreign_top.csv"), "외국인TOP")
+
+    if args.html_report is not None:
+        report_path = args.html_report or os.path.join(output_dir, "screener_report.html")
+        generate_screener_html(stocks, output_path=report_path)
+        print(f"  -> HTML 리포트 저장: {report_path} ({len(stocks)}건)")
 
     print("\n분석 완료!")
 
