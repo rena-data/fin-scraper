@@ -255,6 +255,7 @@ def main(argv: list[str] | None = None):
         print(f"분석 대상: {json_files[0]}")
 
     stocks = load_data(filepath)
+    prev_stocks = load_snapshot(args.prev) if args.prev else None
 
     # 분석 실행
     print("\n" + "#" * 60)
@@ -277,10 +278,7 @@ def main(argv: list[str] | None = None):
 
     if args.html_report is not None:
         report_path = args.html_report or os.path.join(output_dir, "screener_report.html")
-        diff_data = None
-        if args.prev:
-            prev_stocks = load_snapshot(args.prev)
-            diff_data = diff_snapshots(prev_stocks, stocks)
+        diff_data = diff_snapshots(prev_stocks, stocks) if prev_stocks is not None else None
         generate_screener_html(stocks, output_path=report_path, diff_data=diff_data)
         print(f"  -> HTML 리포트 저장: {report_path} ({len(stocks)}건)")
 

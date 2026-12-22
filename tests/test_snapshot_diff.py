@@ -388,3 +388,56 @@ def test_cli_prev_flag_in_report_generator_and_data_processor(tmp_path, monkeypa
     html2 = out2.read_text(encoding="utf-8")
     assert "📈 스냅샷 변동 추적" in html2
     assert "종목A" in html2
+
+
+def test_data_processor_loads_prev_before_overwriting_screening_csv(tmp_path, monkeypatch):
+    import data_processor
+
+    # Isolate output_dir inside tmp_path so save_screening_csv writes there
+    monkeypatch.setattr(data_processor, "__file__", str(tmp_path / "data_processor.py"))
+    out_dir = tmp_path / "output"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Pre-existing screen_low_per.csv used as --prev (will be overwritten during run)
+    prev_csv = out_dir / "screen_low_per.csv"
+    prev_csv.write_text(
+        "\ufeffcode,name,market,price,change_pct,market_cap,per,roe,foreign_ratio,volume\n"
+        "001,기존저평가,KOSPI,50000,0.0,20000,7.0,15.0,10.0,10000\n",
+        encoding="utf-8",
+    )
+
+    curr_path = tmp_path / "curr.json"
+    curr_stocks = [
+        # 001 exits undervalued (PER rose 7.0 -> 14.0) and has +9.50%p foreign inflow
+        _make_stock("001", "기존저평가", market_cap=20000, foreign_ratio=19.5, per=14.0, roe=15.0),
+        # 002 newly enters low-PER screening CSV
+        _make_stock("002", "신규저평가", market_cap=25000, foreign_ratio=12.0, per=6.5, roe=14.0),
+    ]
+    curr_path.write_text(
+        json.dumps({"collected_at": "2026-06-02", "total_count": 2, "stocks": curr_stocks}),
+        encoding="utf-8",
+    )
+
+    report_path = tmp_path / "report.html"
+    processor_main(
+        [
+            "--input",
+            str(curr_path),
+            "--prev",
+            str(prev_csv),
+            "--html-report",
+            str(report_path),
+        ]
+    )
+
+    # screen_low_per.csv was overwritten with curr low-PER results (only 002)
+    overwritten = prev_csv.read_text(encoding="utf-8-sig")
+    assert "신규저평가" in overwritten
+    assert "기존저평가" not in overwritten
+
+    # Yet the diff report still compared against the original pre-overwrite prev_csv
+    html_doc = report_path.read_text(encoding="utf-8")
+    assert "📈 스냅샷 변동 추적" in html_doc
+    assert "+9.50%p" in html_doc
+    assert "기존저평가" in html_doc
+    assert "신규저평가" in html_doc
