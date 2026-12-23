@@ -395,6 +395,7 @@ def generate_screener_html(
     title: str = "KRX 종목 스크리너 리포트",
     collected_at: str | None = None,
     diff_data: Mapping[str, Any] | None = None,
+    live_mode: bool = False,
 ) -> str:
     """
     종목 리스트로부터 외부 의존성 없는 다크 테마 인터랙티브 HTML 리포트를 생성한다.
@@ -405,6 +406,7 @@ def generate_screener_html(
         title: 리포트 제목.
         collected_at: 데이터 수집 시각 문자열 (미지정 시 현재 시각).
         diff_data: 이전 스냅샷 비교 결과(diff_snapshots 반환값, 선택).
+        live_mode: True이면 헤더에 실시간 네이버 금융 갱신 컨트롤(/api/refresh)을 포함한다.
 
     Returns:
         생성된 전체 HTML 문자열.
@@ -426,6 +428,148 @@ def generate_screener_html(
     stocks_json = _safe_json_for_html(enriched)
     diff_json = _safe_json_for_html(diff_data) if diff_data is not None else "null"
     diff_section_html = _render_diff_section(diff_data)
+    mode_label = "Live Refresh" if live_mode else "Standalone"
+
+    live_css = (
+        """
+    /* Live Refresh Controls */
+    .header-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .live-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    .live-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .live-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: var(--card-hover);
+    }
+    .live-btn-primary {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.55);
+      color: #6ee7b7;
+    }
+    .live-btn-primary:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.26);
+      border-color: var(--emerald);
+      color: #a7f3d0;
+    }
+    .live-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .live-status {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      min-height: 1.2em;
+    }
+    .live-status.ok { color: var(--emerald); }
+    .live-status.err { color: var(--rise); }"""
+        if live_mode
+        else ""
+    )
+
+    if live_mode:
+        header_right_html = f"""      <div class="header-right">
+        <div class="meta-badge">
+          <span class="meta-dot"></span>
+          <span>기준 시각: {escaped_timestamp}</span>
+        </div>
+        <div class="live-controls" id="live-refresh-controls" role="group" aria-label="실시간 데이터 갱신">
+          <button type="button" id="live-refresh-btn" class="live-btn live-btn-primary" data-live-pages="3">🔄 실시간 네이버 금융 갱신</button>
+          <button type="button" id="live-refresh-quick-btn" class="live-btn" data-live-pages="3">⚡ 상위 600종목 빠른 갱신</button>
+          <button type="button" id="live-refresh-full-btn" class="live-btn" data-live-pages="all">🌐 전종목 갱신</button>
+        </div>
+        <span id="live-refresh-status" class="live-status" aria-live="polite"></span>
+      </div>"""
+    else:
+        header_right_html = f"""      <div class="meta-badge">
+        <span class="meta-dot"></span>
+        <span>기준 시각: {escaped_timestamp}</span>
+      </div>"""
+
+    live_js = (
+        """
+      // Live Refresh API integration
+      const liveControls = document.getElementById("live-refresh-controls");
+      const liveStatusEl = document.getElementById("live-refresh-status");
+      if (liveControls) {
+        const liveButtons = Array.from(liveControls.querySelectorAll("button[data-live-pages]"));
+        let refreshInFlight = false;
+
+        async function triggerLiveRefresh(pagesAttr) {
+          if (refreshInFlight) return;
+          refreshInFlight = true;
+          liveButtons.forEach((btn) => { btn.disabled = true; });
+          if (liveStatusEl) {
+            liveStatusEl.className = "live-status";
+            liveStatusEl.textContent = pagesAttr === "all"
+              ? "네이버 금융 전종목 실시간 수집 중..."
+              : "네이버 금융 상위 종목 빠른 수집 중...";
+          }
+          try {
+            const payload = pagesAttr === "all" ? { pages: null } : { pages: Number(pagesAttr) };
+            const resp = await fetch("/api/refresh", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (resp.status === 409) {
+              if (liveStatusEl) {
+                liveStatusEl.className = "live-status err";
+                liveStatusEl.textContent = data.error || "이미 실시간 갱신이 진행 중입니다.";
+              }
+              return;
+            }
+            if (!resp.ok || !data.ok) {
+              throw new Error(data.error || `HTTP ${resp.status}`);
+            }
+            if (liveStatusEl) {
+              liveStatusEl.className = "live-status ok";
+              liveStatusEl.textContent = `갱신 완료 (${Number(data.count || 0).toLocaleString("ko-KR")}종목 · ${data.elapsed_sec ?? "-"}초) — 새로고침 중...`;
+            }
+            window.location.reload();
+          } catch (err) {
+            if (liveStatusEl) {
+              liveStatusEl.className = "live-status err";
+              liveStatusEl.textContent = `갱신 실패: ${err && err.message ? err.message : "네트워크 오류"}`;
+            }
+          } finally {
+            refreshInFlight = false;
+            liveButtons.forEach((btn) => { btn.disabled = false; });
+          }
+        }
+
+        liveButtons.forEach((btn) => {
+          btn.addEventListener("click", () => triggerLiveRefresh(btn.dataset.livePages));
+        });
+      }"""
+        if live_mode
+        else ""
+    )
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -1239,7 +1383,7 @@ def generate_screener_html(
     .drawer-diff-val {{
       font-weight: 600;
       font-variant-numeric: tabular-nums;
-    }}
+    }}{live_css}
   </style>
 </head>
 <body>
@@ -1247,12 +1391,9 @@ def generate_screener_html(
     <header>
       <div>
         <h1>{escaped_title}</h1>
-        <p class="subtitle">KOSPI · KOSDAQ 투자지표 인터랙티브 스크리닝 대시보드 (Standalone)</p>
+        <p class="subtitle">KOSPI · KOSDAQ 투자지표 인터랙티브 스크리닝 대시보드 ({mode_label})</p>
       </div>
-      <div class="meta-badge">
-        <span class="meta-dot"></span>
-        <span>기준 시각: {escaped_timestamp}</span>
-      </div>
+{header_right_html}
     </header>
 
     <section class="kpi-grid" aria-label="요약 KPI">
@@ -2343,7 +2484,7 @@ def generate_screener_html(
 
       updatePresetCounts();
       updateSortHeaders();
-      applyFiltersAndSort();
+      applyFiltersAndSort();{live_js}
     }})();
   </script>
 </body>
@@ -2383,6 +2524,11 @@ def main(argv: list[str] | None = None) -> None:
         default=10,
         help="변동 추적 랭킹별 최대 표시 종목 수 (기본값: 10)",
     )
+    parser.add_argument(
+        "--live-mode",
+        action="store_true",
+        help="헤더에 실시간 갱신 버튼(/api/refresh)을 포함하는 라이브 모드로 생성",
+    )
     args = parser.parse_args(argv)
 
     curr_stocks = load_snapshot(args.input)
@@ -2399,6 +2545,7 @@ def main(argv: list[str] | None = None) -> None:
         output_path=output_path,
         title=args.title,
         diff_data=diff_data,
+        live_mode=args.live_mode,
     )
     print(f"HTML 리포트 생성 완료: {output_path} ({len(curr_stocks)}건)")
 
