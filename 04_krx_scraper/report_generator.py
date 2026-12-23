@@ -203,7 +203,9 @@ def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
     entered_cnt = _to_int(summary.get("entered"), len(entered))
     exited_cnt = _to_int(summary.get("exited"), len(exited))
 
-    def _render_value_badges(items: Sequence[Mapping[str, Any]], kind: str) -> str:
+    def _render_value_badges(
+        items: Sequence[Mapping[str, Any]], kind: str, limit: int = 8
+    ) -> str:
         if not items:
             empty_label = (
                 "신규 진입 종목이 없습니다." if kind == "entered" else "이탈 종목이 없습니다."
@@ -211,8 +213,8 @@ def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
             return f'<span class="diff-empty">{empty_label}</span>'
         badge_cls = "diff-badge-entered" if kind == "entered" else "diff-badge-exited"
         prefix = "진입" if kind == "entered" else "이탈"
-        chips: list[str] = []
-        for item in items:
+
+        def _make_chip(item: Mapping[str, Any]) -> str:
             name = _esc(item.get("name") or item.get("code") or "-")
             code = _esc(item.get("code") or "")
             code_part = f" ({code})" if code else ""
@@ -224,14 +226,29 @@ def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
                 prev_per_txt = _fmt_optional_float(item.get("prev_per"), "x")
                 curr_per_txt = _fmt_optional_float(item.get("per"), "x")
                 detail = f"PER {prev_per_txt} → {curr_per_txt}"
-            chips.append(
+            return (
                 f'<span class="diff-stock-badge {badge_cls}">'
                 f'<span class="diff-badge-tag">{prefix}</span>'
                 f'<span class="diff-badge-name">{name}{code_part}</span>'
                 f'<span class="diff-badge-meta">{_esc(detail)}</span>'
                 f"</span>"
             )
-        return "".join(chips)
+
+        visible_chips = "".join(_make_chip(item) for item in items[:limit])
+        remaining = items[limit:]
+        if not remaining:
+            return visible_chips
+        extra_chips = "".join(_make_chip(item) for item in remaining)
+        return (
+            f"{visible_chips}"
+            f'<details class="diff-more-toggle" style="width:100%;margin-top:8px;">'
+            f'<summary style="cursor:pointer;font-size:12px;color:#93c5fd;font-weight:600;user-select:none;">'
+            f"+ {len(remaining):,}개 더 보기 (전체 {len(items):,}개)"
+            f"</summary>"
+            f'<div class="diff-badge-list" style="margin-top:8px;max-height:240px;overflow-y:auto;">'
+            f"{extra_chips}"
+            f"</div></details>"
+        )
 
     def _render_foreign_rows() -> str:
         if not foreign_inflow:
