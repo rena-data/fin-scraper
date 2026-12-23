@@ -1,0 +1,98 @@
+name: Weekly Screener Report
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_pages:
+        description: "시장별 최대 수집 페이지 수 (0이면 전체 수집)"
+        required: false
+        default: "5"
+        type: string
+  schedule:
+    # 매주 금요일 18:00 KST (UTC 09:00)
+    - cron: "0 9 * * 5"
+
+permissions:
+  contents: read
+
+jobs:
+  generate-weekly-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Scrape market data and build HTML screener report
+        id: generate
+        env:
+          MAX_PAGES: ${{ inputs.max_pages || '0' }}
+        run: |
+          set +e
+          TODAY=$(python -c "from datetime import datetime; print(datetime.now().astimezone().strftime('%Y%m%d'))")
+          SNAPSHOT_JSON="04_krx_scraper/output/market_data_${TODAY}.json"
+          REPORT_PATH="04_krx_scraper/output/screener_report.html"
+          rm -f "$SNAPSHOT_JSON" "$REPORT_PATH"
+
+          CMD=(python 04_krx_scraper/scraper.py --async)
+          if [ -n "$MAX_PAGES" ] && [ "$MAX_PAGES" != "0" ]; then
+            CMD+=(--max-pages "$MAX_PAGES")
+          fi
+
+          "${CMD[@]}"
+          STATUS=$?
+
+          if [ "$STATUS" -ne 0 ] || [ ! -s "$SNAPSHOT_JSON" ]; then
+            echo "::warning::Upstream data fetch failed or was blocked on CI runner IP (exit=$STATUS). Skipping report upload gracefully."
+            echo "report_generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          STOCK_COUNT=$(python - "$SNAPSHOT_JSON" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              data = json.load(f)
+          stocks = data.get("stocks") if isinstance(data, dict) else data
+          count = len(stocks) if isinstance(stocks, list) else 0
+          print(count)
+          sys.exit(0 if count > 0 else 1)
+          PY
+          )
+          VALID_STATUS=$?
+
+          if [ "$VALID_STATUS" -ne 0 ] || [ "${STOCK_COUNT:-0}" -le 0 ]; then
+            echo "::warning::Collected 0 stocks from upstream (possible HTTP 200 challenge/block page). Skipping report generation and upload gracefully."
+            echo "report_generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          python 04_krx_scraper/report_generator.py --input "$SNAPSHOT_JSON" --output "$REPORT_PATH"
+          GEN_STATUS=$?
+
+          if [ "$GEN_STATUS" -ne 0 ] || [ ! -s "$REPORT_PATH" ]; then
+            echo "::warning::HTML report generation failed (exit=$GEN_STATUS). Skipping report upload gracefully."
+            echo "report_generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "report_generated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload screener HTML report artifact
+        if: steps.generate.outputs.report_generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: krx-screener-report-${{ github.run_id }}
+          path: 04_krx_scraper/output/screener_report.html
+          if-no-files-found: ignore
+          retention-days: 30

@@ -18,7 +18,11 @@ import json
 import os
 import sys
 
-from report_generator import generate_screener_html
+from report_generator import (
+    compute_market_median_per,
+    enrich_relative_valuation,
+    generate_screener_html,
+)
 from snapshot_diff import diff_snapshots, load_snapshot
 
 
@@ -77,18 +81,22 @@ def analyze_market_summary(stocks: list[dict]):
         if _is_positive(s.get("roe")):
             info["roes"].append(s["roe"])
 
-    headers = ["시장", "종목수", "총시가총액(조)", "총거래량", "평균PER", "평균ROE"]
-    widths = [10, 8, 15, 15, 10, 10]
+    market_medians = compute_market_median_per(stocks)
+    headers = ["시장", "종목수", "총시가총액(조)", "총거래량", "평균PER", "중앙PER", "평균ROE"]
+    widths = [10, 8, 15, 15, 10, 10, 10]
     rows = []
     for m, info in markets.items():
         avg_per = sum(info["pers"]) / len(info["pers"]) if info["pers"] else 0
         avg_roe = sum(info["roes"]) / len(info["roes"]) if info["roes"] else 0
+        med_per = market_medians.get(m)
+        info["median_per"] = med_per
         rows.append([
             m,
             f"{info['count']:,}",
             f"{info['total_cap'] / 10000:,.1f}",
             f"{info['total_volume']:,}",
             f"{avg_per:.2f}",
+            _fmt_metric(med_per),
             f"{avg_roe:.2f}",
         ])
     print_table("시장별 요약 통계", headers, rows, widths)
@@ -198,7 +206,7 @@ def top_foreign_ratio(stocks: list[dict], min_cap: int = 5000, n: int = 20) -> l
 def save_screening_csv(stocks: list[dict], filepath: str, label: str):
     """스크리닝 결과를 CSV로 저장."""
     fieldnames = ["code", "name", "market", "price", "change_pct",
-                  "market_cap", "per", "roe", "foreign_ratio", "volume"]
+                  "market_cap", "per", "per_discount_pct", "roe", "foreign_ratio", "volume"]
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         writer.writeheader()
@@ -254,7 +262,7 @@ def main(argv: list[str] | None = None):
         filepath = os.path.join(output_dir, json_files[0])
         print(f"분석 대상: {json_files[0]}")
 
-    stocks = load_data(filepath)
+    stocks = enrich_relative_valuation(load_data(filepath))
     prev_stocks = load_snapshot(args.prev) if args.prev else None
 
     # 분석 실행
