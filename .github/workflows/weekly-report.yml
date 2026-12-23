@@ -38,8 +38,12 @@ jobs:
           MAX_PAGES: ${{ inputs.max_pages || '0' }}
         run: |
           set +e
+          TODAY=$(python -c "from datetime import datetime; print(datetime.now().astimezone().strftime('%Y%m%d'))")
+          SNAPSHOT_JSON="04_krx_scraper/output/market_data_${TODAY}.json"
           REPORT_PATH="04_krx_scraper/output/screener_report.html"
-          CMD=(python 04_krx_scraper/scraper.py --async --html-report "$REPORT_PATH")
+          rm -f "$SNAPSHOT_JSON" "$REPORT_PATH"
+
+          CMD=(python 04_krx_scraper/scraper.py --async)
           if [ -n "$MAX_PAGES" ] && [ "$MAX_PAGES" != "0" ]; then
             CMD+=(--max-pages "$MAX_PAGES")
           fi
@@ -47,8 +51,37 @@ jobs:
           "${CMD[@]}"
           STATUS=$?
 
-          if [ "$STATUS" -ne 0 ] || [ ! -s "$REPORT_PATH" ]; then
+          if [ "$STATUS" -ne 0 ] || [ ! -s "$SNAPSHOT_JSON" ]; then
             echo "::warning::Upstream data fetch failed or was blocked on CI runner IP (exit=$STATUS). Skipping report upload gracefully."
+            echo "report_generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          STOCK_COUNT=$(python - "$SNAPSHOT_JSON" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              data = json.load(f)
+          stocks = data.get("stocks") if isinstance(data, dict) else data
+          count = len(stocks) if isinstance(stocks, list) else 0
+          print(count)
+          sys.exit(0 if count > 0 else 1)
+          PY
+          )
+          VALID_STATUS=$?
+
+          if [ "$VALID_STATUS" -ne 0 ] || [ "${STOCK_COUNT:-0}" -le 0 ]; then
+            echo "::warning::Collected 0 stocks from upstream (possible HTTP 200 challenge/block page). Skipping report generation and upload gracefully."
+            echo "report_generated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          python 04_krx_scraper/report_generator.py --input "$SNAPSHOT_JSON" --output "$REPORT_PATH"
+          GEN_STATUS=$?
+
+          if [ "$GEN_STATUS" -ne 0 ] || [ ! -s "$REPORT_PATH" ]; then
+            echo "::warning::HTML report generation failed (exit=$GEN_STATUS). Skipping report upload gracefully."
             echo "report_generated=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

@@ -286,3 +286,8 @@ def test_weekly_report_workflow_exists_and_is_gracefully_non_failing():
     assert "set +e" in text
     assert "exit 0" in text
     assert "screener_report.html" in text
+    # Validates collected JSON contains > 0 stocks before generating/uploading report
+    assert 'data.get("stocks")' in text
+    assert "len(stocks)" in text
+    assert "count > 0" in text
+    assert "report_generator.py" in text
