@@ -70,6 +70,55 @@ def _normalize_stock(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     }
 
 
+def compute_market_median_per(
+    stocks: Sequence[Mapping[str, Any] | Any],
+) -> dict[str, float | None]:
+    """시장별(KOSPI, KOSDAQ 등) 양수 PER 종목의 중앙값을 계산한다."""
+    normalized = [_normalize_stock(s) for s in stocks]
+    market_pers: dict[str, list[float]] = {}
+    for s in normalized:
+        market = s["market"]
+        if not market:
+            continue
+        if market not in market_pers:
+            market_pers[market] = []
+        per = s["per"]
+        if per is not None and per > 0:
+            market_pers[market].append(per)
+
+    return {
+        market: round(float(median(pers)), 2) if pers else None
+        for market, pers in market_pers.items()
+    }
+
+
+def enrich_relative_valuation(
+    stocks: Sequence[Mapping[str, Any] | Any],
+) -> list[dict[str, Any]]:
+    """각 종목에 시장 중앙값 PER 및 시장 대비 PER 할인율(per_discount_pct)을 계산해 부여한다.
+
+    per_discount_pct = round((1 - per / market_median_per) * 100, 2)
+    - 양수(+): 시장 중앙값 PER 대비 저평가(할인)
+    - 음수(-): 시장 중앙값 PER 대비 고평가(프리미엄)
+    - None: PER이 결측/0 이하이거나 해당 시장 중앙값 PER이 없는 경우
+    """
+    normalized = [_normalize_stock(s) for s in stocks]
+    medians = compute_market_median_per(normalized)
+    enriched: list[dict[str, Any]] = []
+    for s in normalized:
+        item = dict(s)
+        market_med = medians.get(s["market"])
+        per = s["per"]
+        if per is not None and per > 0 and market_med is not None and market_med > 0:
+            discount_pct: float | None = round((1.0 - (per / market_med)) * 100.0, 2)
+        else:
+            discount_pct = None
+        item["market_median_per"] = market_med
+        item["per_discount_pct"] = discount_pct
+        enriched.append(item)
+    return enriched
+
+
 def compute_summary_kpis(stocks: Sequence[Mapping[str, Any] | Any]) -> dict[str, Any]:
     """요약 KPI 통계 계산."""
     normalized = [_normalize_stock(s) for s in stocks]
@@ -78,6 +127,7 @@ def compute_summary_kpis(stocks: Sequence[Mapping[str, Any] | Any]) -> dict[str,
     kosdaq_count = sum(1 for s in normalized if s["market"] == "KOSDAQ")
     valid_pers = [s["per"] for s in normalized if s["per"] is not None and s["per"] > 0]
     median_per = round(float(median(valid_pers)), 2) if valid_pers else None
+    market_median_per = compute_market_median_per(normalized)
     low_per_count = sum(
         1 for s in normalized if s["per"] is not None and 0 < s["per"] <= 10.0
     )
@@ -99,6 +149,9 @@ def compute_summary_kpis(stocks: Sequence[Mapping[str, Any] | Any]) -> dict[str,
         "kosdaq_count": kosdaq_count,
         "valid_per_count": len(valid_pers),
         "median_per": median_per,
+        "market_median_per": market_median_per,
+        "kospi_median_per": market_median_per.get("KOSPI"),
+        "kosdaq_median_per": market_median_per.get("KOSDAQ"),
         "low_per_count": low_per_count,
         "high_roe_count": high_roe_count,
         "value_quadrant_count": value_quadrant_count,
@@ -339,15 +392,22 @@ def generate_screener_html(
     Returns:
         생성된 전체 HTML 문자열.
     """
-    normalized = [_normalize_stock(s) for s in stocks]
-    kpis = compute_summary_kpis(normalized)
+    enriched = enrich_relative_valuation(stocks)
+    kpis = compute_summary_kpis(enriched)
 
     timestamp = collected_at or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z").strip()
     escaped_title = html.escape(title, quote=True)
     escaped_timestamp = html.escape(timestamp, quote=True)
 
     median_per_display = f"{kpis['median_per']:.2f}x" if kpis["median_per"] is not None else "-"
-    stocks_json = _safe_json_for_html(normalized)
+    kospi_med_display = (
+        f"{kpis['kospi_median_per']:.2f}x" if kpis["kospi_median_per"] is not None else "-"
+    )
+    kosdaq_med_display = (
+        f"{kpis['kosdaq_median_per']:.2f}x" if kpis["kosdaq_median_per"] is not None else "-"
+    )
+    stocks_json = _safe_json_for_html(enriched)
+    diff_json = _safe_json_for_html(diff_data) if diff_data is not None else "null"
     diff_section_html = _render_diff_section(diff_data)
 
     html_doc = f"""<!DOCTYPE html>
@@ -694,8 +754,13 @@ def generate_screener_html(
       cursor: pointer;
       user-select: none;
     }}
-    thead th:first-child,
-    thead th:nth-child(2) {{
+    #screener-table thead th:first-child {{
+      text-align: center;
+      width: 44px;
+      cursor: default;
+    }}
+    #screener-table thead th:nth-child(2),
+    #screener-table thead th:nth-child(3) {{
       text-align: left;
     }}
     thead th:hover {{
@@ -707,6 +772,9 @@ def generate_screener_html(
     tbody tr {{
       border-bottom: 1px solid rgba(36, 50, 71, 0.65);
     }}
+    #screener-table tbody tr {{
+      cursor: pointer;
+    }}
     tbody tr:hover {{
       background: var(--card-hover);
     }}
@@ -715,10 +783,50 @@ def generate_screener_html(
       text-align: right;
       white-space: nowrap;
     }}
-    tbody td:first-child,
-    tbody td:nth-child(2) {{
+    #screener-table tbody td:first-child {{
+      text-align: center;
+      padding: 8px 6px;
+    }}
+    #screener-table tbody td:nth-child(2),
+    #screener-table tbody td:nth-child(3) {{
       text-align: left;
     }}
+    .star-btn {{
+      appearance: none;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: var(--text-muted);
+      font-size: 1.05rem;
+      line-height: 1;
+      padding: 4px 6px;
+      cursor: pointer;
+      transition: transform 0.12s ease, color 0.12s ease, background 0.12s ease;
+    }}
+    .star-btn:hover {{
+      color: var(--amber);
+      background: rgba(245, 158, 11, 0.12);
+      transform: scale(1.1);
+    }}
+    .star-btn.active {{
+      color: var(--amber);
+    }}
+    .pill-watchlist {{
+      border-color: rgba(245, 158, 11, 0.35);
+      color: #fcd34d;
+    }}
+    .pill-watchlist:hover {{
+      border-color: var(--amber);
+      color: #fde68a;
+    }}
+    .pill-watchlist.active {{
+      background: rgba(245, 158, 11, 0.18);
+      border-color: var(--amber);
+      color: #fde68a;
+      font-weight: 600;
+    }}
+    .num-discount {{ color: var(--emerald); font-weight: 600; }}
+    .num-premium {{ color: var(--rise); }}
     .stock-name {{
       font-weight: 600;
       color: var(--text);
@@ -904,6 +1012,10 @@ def generate_screener_html(
     .diff-table thead th {{
       cursor: default;
     }}
+    .diff-table thead th:first-child,
+    .diff-table tbody td:first-child {{
+      text-align: left;
+    }}
     .diff-table thead th:nth-child(2),
     .diff-table tbody td:nth-child(2) {{
       text-align: right;
@@ -911,6 +1023,205 @@ def generate_screener_html(
     .diff-pos {{
       color: var(--emerald);
       font-weight: 600;
+    }}
+
+    /* Stock Detail Drawer */
+    .drawer-backdrop {{
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.68);
+      z-index: 90;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }}
+    .drawer-backdrop.open {{
+      opacity: 1;
+    }}
+    .drawer {{
+      position: fixed;
+      top: 0;
+      right: 0;
+      height: 100vh;
+      width: min(460px, 94vw);
+      background: var(--bg-elevated);
+      border-left: 1px solid var(--border);
+      box-shadow: -14px 0 36px rgba(0, 0, 0, 0.55);
+      z-index: 100;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 0.22s ease;
+      visibility: hidden;
+    }}
+    .drawer.open {{
+      transform: translateX(0);
+      visibility: visible;
+    }}
+    .drawer-header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 20px 20px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }}
+    .drawer-title-group {{
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }}
+    .drawer-title {{
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+      word-break: break-word;
+    }}
+    .drawer-meta {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }}
+    .drawer-actions {{
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }}
+    .drawer-close {{
+      appearance: none;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 8px;
+      width: 34px;
+      height: 34px;
+      font-size: 1.1rem;
+      line-height: 1;
+      cursor: pointer;
+    }}
+    .drawer-close:hover {{
+      color: var(--text);
+      border-color: var(--accent);
+    }}
+    .drawer-body {{
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }}
+    .drawer-section-title {{
+      margin: 0 0 10px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.01em;
+    }}
+    .drawer-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }}
+    .drawer-metric {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }}
+    .drawer-metric-label {{
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }}
+    .drawer-metric-value {{
+      font-size: 0.98rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }}
+    .discount-card {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }}
+    .discount-header {{
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 0.84rem;
+    }}
+    .discount-bar-track {{
+      position: relative;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }}
+    .discount-bar-zero {{
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(148, 163, 184, 0.55);
+      transform: translateX(-1px);
+      z-index: 2;
+    }}
+    .discount-bar-fill {{
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-radius: 999px;
+    }}
+    .discount-bar-fill.discount {{
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), var(--emerald));
+    }}
+    .discount-bar-fill.premium {{
+      background: linear-gradient(90deg, var(--rise), rgba(244, 63, 94, 0.55));
+    }}
+    .discount-scale {{
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }}
+    .drawer-diff-list {{
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }}
+    .drawer-diff-item {{
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+    }}
+    .drawer-diff-label {{
+      color: var(--text-muted);
+    }}
+    .drawer-diff-val {{
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
     }}
   </style>
 </head>
@@ -941,7 +1252,7 @@ def generate_screener_html(
       <article class="kpi-card" data-kpi="median-per">
         <span class="kpi-label">유효 PER 중앙값</span>
         <span class="kpi-value" id="kpi-median-per">{median_per_display}</span>
-        <span class="kpi-sub">양수 PER 보유 {kpis["valid_per_count"]:,}종목 기준</span>
+        <span class="kpi-sub">KOSPI {kospi_med_display} · KOSDAQ {kosdaq_med_display} (양수 PER {kpis["valid_per_count"]:,}종목)</span>
       </article>
       <article class="kpi-card highlight" data-kpi="low-per">
         <span class="kpi-label">저PER 후보 수</span>
@@ -1010,19 +1321,22 @@ def generate_screener_html(
           <button type="button" class="pill" data-preset="high_roe">고ROE (≥15%)<span class="pill-count" data-count="high_roe"></span></button>
           <button type="button" class="pill" data-preset="no_deficit">적자 제외<span class="pill-count" data-count="no_deficit"></span></button>
           <button type="button" class="pill" data-preset="foreign_20">외국인 20%+<span class="pill-count" data-count="foreign_20"></span></button>
+          <button type="button" id="watchlist-toggle" class="pill pill-watchlist" aria-pressed="false">⭐ 관심종목만 보기<span class="pill-count" id="watchlist-count">0</span></button>
         </div>
       </div>
 
       <div class="table-wrap">
-        <table>
+        <table id="screener-table">
           <thead>
             <tr>
+              <th aria-label="관심종목">⭐</th>
               <th data-sort="name">종목명</th>
               <th data-sort="market">시장</th>
               <th data-sort="price">현재가</th>
               <th data-sort="change_pct">등락률</th>
               <th data-sort="market_cap" class="sorted">시가총액(억) ▼</th>
               <th data-sort="per">PER</th>
+              <th data-sort="per_discount_pct">시장대비 PER</th>
               <th data-sort="roe">ROE(%)</th>
               <th data-sort="foreign_ratio">외국인(%)</th>
               <th data-sort="volume">거래량</th>
@@ -1042,13 +1356,83 @@ def generate_screener_html(
     </section>
   </div>
 
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside
+    id="stock-drawer"
+    class="drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="drawer-title"
+    aria-hidden="true"
+  >
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <h2 id="drawer-title" class="drawer-title">종목 상세</h2>
+        <div id="drawer-meta" class="drawer-meta"></div>
+      </div>
+      <div class="drawer-actions">
+        <button
+          type="button"
+          id="drawer-star-btn"
+          class="star-btn"
+          aria-pressed="false"
+          aria-label="관심종목 토글"
+          title="관심종목 추가/해제"
+        >☆</button>
+        <button
+          type="button"
+          id="drawer-close"
+          class="drawer-close"
+          aria-label="상세 드로어 닫기"
+        >×</button>
+      </div>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
   <script id="screener-data" type="application/json">{stocks_json}</script>
+  <script id="screener-diff-data" type="application/json">{diff_json}</script>
   <script>
     (function () {{
       "use strict";
 
       const rawNode = document.getElementById("screener-data");
       const ALL_STOCKS = JSON.parse(rawNode ? rawNode.textContent : "[]");
+      const diffNode = document.getElementById("screener-diff-data");
+      const DIFF_DATA = JSON.parse(diffNode ? diffNode.textContent : "null");
+
+      const WATCHLIST_STORAGE_KEY = "krx_screener_watchlist_v1";
+
+      function stockKey(s) {{
+        return String(s.code || s.name || "");
+      }}
+
+      function loadWatchlist() {{
+        try {{
+          const saved = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
+          if (!saved) return new Set();
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {{
+            return new Set(parsed.map((v) => String(v)));
+          }}
+        }} catch (_err) {{
+          // localStorage unavailable (private mode / sandbox)
+        }}
+        return new Set();
+      }}
+
+      function saveWatchlist(set) {{
+        try {{
+          window.localStorage.setItem(
+            WATCHLIST_STORAGE_KEY,
+            JSON.stringify(Array.from(set))
+          );
+        }} catch (_err) {{
+          // ignore storage quota or privacy errors
+        }}
+      }}
+
+      const watchlist = loadWatchlist();
 
       const PRESETS = {{
         all: () => true,
@@ -1062,6 +1446,7 @@ def generate_screener_html(
         query: "",
         market: "ALL",
         preset: "all",
+        watchlistOnly: false,
         sortKey: "market_cap",
         sortDir: "desc",
         page: 1,
@@ -1075,6 +1460,7 @@ def generate_screener_html(
         change_pct: "등락률",
         market_cap: "시가총액(억)",
         per: "PER",
+        per_discount_pct: "시장대비 PER",
         roe: "ROE(%)",
         foreign_ratio: "외국인(%)",
         volume: "거래량",
@@ -1083,6 +1469,8 @@ def generate_screener_html(
       const searchInput = document.getElementById("search-input");
       const marketFilter = document.getElementById("market-filter");
       const pageSizeSelect = document.getElementById("page-size");
+      const watchlistToggleBtn = document.getElementById("watchlist-toggle");
+      const watchlistCountEl = document.getElementById("watchlist-count");
       const tbody = document.getElementById("stock-tbody");
       const resultSummary = document.getElementById("result-summary");
       const pageInfo = document.getElementById("page-info");
@@ -1091,9 +1479,17 @@ def generate_screener_html(
       const canvas = document.getElementById("scatter-canvas");
       const tooltip = document.getElementById("scatter-tooltip");
       const chartStats = document.getElementById("chart-stats");
+      const drawerEl = document.getElementById("stock-drawer");
+      const drawerBackdrop = document.getElementById("drawer-backdrop");
+      const drawerTitle = document.getElementById("drawer-title");
+      const drawerMeta = document.getElementById("drawer-meta");
+      const drawerBody = document.getElementById("drawer-body");
+      const drawerCloseBtn = document.getElementById("drawer-close");
+      const drawerStarBtn = document.getElementById("drawer-star-btn");
 
       let filteredStocks = [];
       let plottedPoints = [];
+      let activeDrawerStock = null;
 
       function fmtInt(v) {{
         if (v === null || v === undefined) return "-";
@@ -1111,8 +1507,48 @@ def generate_screener_html(
         return fmtInt(cap) + "억";
       }}
 
+      function fmtDiscount(v) {{
+        if (v === null || v === undefined || Number.isNaN(v)) return "-";
+        const num = Number(v);
+        const sign = num > 0 ? "+" : "";
+        return `${{sign}}${{num.toFixed(1)}}%`;
+      }}
+
       function isValueQuadrant(s) {{
         return s.per !== null && s.per > 0 && s.per <= 10 && s.roe !== null && s.roe >= 15;
+      }}
+
+      function updateWatchlistCount() {{
+        if (!watchlistCountEl) return;
+        const marketScoped = ALL_STOCKS.filter(
+          (s) => state.market === "ALL" || s.market === state.market
+        );
+        const count = marketScoped.filter((s) => watchlist.has(stockKey(s))).length;
+        watchlistCountEl.textContent = count.toLocaleString("ko-KR");
+      }}
+
+      function syncDrawerStar(stock) {{
+        if (!drawerStarBtn || !stock) return;
+        const watched = watchlist.has(stockKey(stock));
+        drawerStarBtn.textContent = watched ? "★" : "☆";
+        drawerStarBtn.classList.toggle("active", watched);
+        drawerStarBtn.setAttribute("aria-pressed", watched ? "true" : "false");
+      }}
+
+      function toggleWatchlist(stock) {{
+        const key = stockKey(stock);
+        if (!key) return;
+        if (watchlist.has(key)) {{
+          watchlist.delete(key);
+        }} else {{
+          watchlist.add(key);
+        }}
+        saveWatchlist(watchlist);
+        updateWatchlistCount();
+        if (activeDrawerStock && stockKey(activeDrawerStock) === key) {{
+          syncDrawerStar(activeDrawerStock);
+        }}
+        applyFiltersAndSort();
       }}
 
       function updatePresetCounts() {{
@@ -1126,6 +1562,7 @@ def generate_screener_html(
             el.textContent = count.toLocaleString("ko-KR");
           }}
         }});
+        updateWatchlistCount();
       }}
 
       function applyFiltersAndSort() {{
@@ -1134,6 +1571,7 @@ def generate_screener_html(
 
         filteredStocks = ALL_STOCKS.filter((s) => {{
           if (state.market !== "ALL" && s.market !== state.market) return false;
+          if (state.watchlistOnly && !watchlist.has(stockKey(s))) return false;
           if (!presetFn(s)) return false;
           if (q) {{
             const nameMatch = (s.name || "").toLowerCase().includes(q);
@@ -1176,6 +1614,243 @@ def generate_screener_html(
         return td;
       }}
 
+      function findStockDiffEvents(stock) {{
+        if (!DIFF_DATA) return null;
+        const code = String(stock.code || "");
+        const name = String(stock.name || "");
+        const matches = (item) => {{
+          if (!item) return false;
+          if (code && item.code) return String(item.code) === code;
+          return name && item.name && String(item.name) === name;
+        }};
+        const events = [];
+        const entered = (DIFF_DATA.entered_undervalued || []).find(matches);
+        if (entered) {{
+          events.push({{
+            label: "저평가 우량주 상태",
+            value: entered.is_new ? "신규 상장·진입" : "신규 진입",
+            cls: "num-discount",
+          }});
+        }}
+        const exited = (DIFF_DATA.exited_undervalued || []).find(matches);
+        if (exited) {{
+          events.push({{
+            label: "저평가 우량주 상태",
+            value: "기준 이탈",
+            cls: "num-rise",
+          }});
+        }}
+        const foreign = (DIFF_DATA.top_foreign_inflow || []).find(matches);
+        if (foreign) {{
+          events.push({{
+            label: "외국인 순유입",
+            value: `${{fmtFloat(foreign.prev_foreign_ratio, 2)}}% → ${{fmtFloat(foreign.curr_foreign_ratio, 2)}}% (+${{fmtFloat(foreign.foreign_diff, 2)}}%p)`,
+            cls: "num-rise",
+          }});
+        }}
+        const perDrop = (DIFF_DATA.top_per_drop || []).find(matches);
+        if (perDrop) {{
+          events.push({{
+            label: "PER 압축(하락)",
+            value: `${{fmtFloat(perDrop.prev_per, 2)}}x → ${{fmtFloat(perDrop.curr_per, 2)}}x (-${{fmtFloat(perDrop.per_drop, 2)}}x)`,
+            cls: "num-discount",
+          }});
+        }}
+        const rankMove = (DIFF_DATA.rank_movers || []).find(matches);
+        if (rankMove) {{
+          events.push({{
+            label: "시가총액 순위 변동",
+            value: `${{fmtInt(rankMove.prev_rank)}}위 → ${{fmtInt(rankMove.curr_rank)}}위 (▲ +${{fmtInt(rankMove.rank_change)}})`,
+            cls: "num-discount",
+          }});
+        }}
+        return events;
+      }}
+
+      function openDrawer(stock) {{
+        if (!drawerEl || !drawerBody) return;
+        activeDrawerStock = stock;
+        drawerTitle.textContent = stock.name || stock.code || "-";
+        drawerMeta.textContent = "";
+
+        const mktBadge = document.createElement("span");
+        mktBadge.className = "badge " + (stock.market === "KOSPI" ? "badge-kospi" : "badge-kosdaq");
+        mktBadge.textContent = stock.market || "-";
+        drawerMeta.appendChild(mktBadge);
+
+        const codeEl = document.createElement("span");
+        codeEl.textContent = stock.code || "-";
+        drawerMeta.appendChild(codeEl);
+
+        if (isValueQuadrant(stock)) {{
+          const valBadge = document.createElement("span");
+          valBadge.className = "badge badge-value";
+          valBadge.textContent = "가치주";
+          drawerMeta.appendChild(valBadge);
+        }}
+
+        syncDrawerStar(stock);
+        drawerBody.textContent = "";
+
+        // 1. Key Metrics Grid
+        const metricsSec = document.createElement("section");
+        const metricsTitle = document.createElement("h3");
+        metricsTitle.className = "drawer-section-title";
+        metricsTitle.textContent = "핵심 투자지표";
+        metricsSec.appendChild(metricsTitle);
+
+        const grid = document.createElement("div");
+        grid.className = "drawer-grid";
+
+        const pct = stock.change_pct || 0;
+        const pctSign = pct > 0 ? "+" : "";
+        const pctCls = pct > 0 ? "num-rise" : pct < 0 ? "num-fall" : "num-muted";
+        const changeSign = stock.change > 0 ? "+" : "";
+
+        const metricRows = [
+          ["현재가", `${{fmtInt(stock.price)}}원`, ""],
+          ["전일대비 / 등락률", `${{changeSign}}${{fmtInt(stock.change)}} (${{pctSign}}${{fmtFloat(pct, 2)}}%)`, pctCls],
+          ["시가총액", `${{fmtCap(stock.market_cap)}} (${{fmtInt(stock.market_cap)}}억)`, ""],
+          ["PER", stock.per === null ? "-" : `${{fmtFloat(stock.per, 2)}}x`, stock.per === null ? "num-muted" : ""],
+          ["ROE", stock.roe === null ? "-" : `${{fmtFloat(stock.roe, 2)}}%`, stock.roe === null ? "num-muted" : ""],
+          ["외국인 보유비율", stock.foreign_ratio === null ? "-" : `${{fmtFloat(stock.foreign_ratio, 2)}}%`, stock.foreign_ratio === null ? "num-muted" : ""],
+          ["거래량", `${{fmtInt(stock.volume)}}주`, ""],
+          ["상장주식수", stock.shares ? `${{fmtInt(stock.shares)}}천주` : "-", ""],
+        ];
+
+        for (const [label, val, cls] of metricRows) {{
+          const card = document.createElement("div");
+          card.className = "drawer-metric";
+          const lEl = document.createElement("span");
+          lEl.className = "drawer-metric-label";
+          lEl.textContent = label;
+          const vEl = document.createElement("span");
+          vEl.className = "drawer-metric-value" + (cls ? " " + cls : "");
+          vEl.textContent = val;
+          card.appendChild(lEl);
+          card.appendChild(vEl);
+          grid.appendChild(card);
+        }}
+        metricsSec.appendChild(grid);
+        drawerBody.appendChild(metricsSec);
+
+        // 2. Market-Relative PER Discount Bar
+        const relSec = document.createElement("section");
+        const relTitle = document.createElement("h3");
+        relTitle.className = "drawer-section-title";
+        relTitle.textContent = "시장 대비 상대 밸류에이션 (PER 할인율)";
+        relSec.appendChild(relTitle);
+
+        const discountCard = document.createElement("div");
+        discountCard.className = "discount-card";
+        discountCard.id = "drawer-discount-card";
+
+        const disc = stock.per_discount_pct;
+        const medPer = stock.market_median_per;
+        if (disc !== null && disc !== undefined && medPer !== null && medPer !== undefined) {{
+          const header = document.createElement("div");
+          header.className = "discount-header";
+          const leftTxt = document.createElement("span");
+          leftTxt.textContent = `${{stock.market || "시장"}} 중앙값 PER ${{fmtFloat(medPer, 2)}}x 대비`;
+          const rightTxt = document.createElement("strong");
+          rightTxt.className = disc > 0 ? "num-discount" : disc < 0 ? "num-premium" : "num-muted";
+          const verdict = disc > 0 ? "할인 (저평가)" : disc < 0 ? "프리미엄" : "중앙값 동일";
+          rightTxt.textContent = `${{fmtDiscount(disc)}} · ${{verdict}}`;
+          header.appendChild(leftTxt);
+          header.appendChild(rightTxt);
+          discountCard.appendChild(header);
+
+          const track = document.createElement("div");
+          track.className = "discount-bar-track";
+          const zero = document.createElement("div");
+          zero.className = "discount-bar-zero";
+          track.appendChild(zero);
+
+          const clamped = Math.max(-100, Math.min(100, Number(disc)));
+          const widthPct = Math.abs(clamped) / 2;
+          const fill = document.createElement("div");
+          fill.className = "discount-bar-fill " + (clamped >= 0 ? "discount" : "premium");
+          if (clamped >= 0) {{
+            fill.style.left = "50%";
+            fill.style.width = `${{widthPct}}%`;
+          }} else {{
+            fill.style.left = `${{50 - widthPct}}%`;
+            fill.style.width = `${{widthPct}}%`;
+          }}
+          track.appendChild(fill);
+          discountCard.appendChild(track);
+
+          const scale = document.createElement("div");
+          scale.className = "discount-scale";
+          const sLeft = document.createElement("span");
+          sLeft.textContent = "-100% (고평가)";
+          const sMid = document.createElement("span");
+          sMid.textContent = "0% (시장 중앙값)";
+          const sRight = document.createElement("span");
+          sRight.textContent = "+100% (저평가)";
+          scale.appendChild(sLeft);
+          scale.appendChild(sMid);
+          scale.appendChild(sRight);
+          discountCard.appendChild(scale);
+        }} else {{
+          const emptyMsg = document.createElement("span");
+          emptyMsg.className = "diff-empty";
+          emptyMsg.textContent = "유효한 양수 PER 또는 시장 중앙값 데이터가 없어 상대 할인율을 산출할 수 없습니다.";
+          discountCard.appendChild(emptyMsg);
+        }}
+        relSec.appendChild(discountCard);
+        drawerBody.appendChild(relSec);
+
+        // 3. Snapshot Diff Info (when available)
+        const diffEvents = findStockDiffEvents(stock);
+        if (diffEvents !== null) {{
+          const diffSec = document.createElement("section");
+          const diffTitle = document.createElement("h3");
+          diffTitle.className = "drawer-section-title";
+          diffTitle.textContent = "스냅샷 변동 내역";
+          diffSec.appendChild(diffTitle);
+
+          const diffList = document.createElement("div");
+          diffList.className = "drawer-diff-list";
+          if (diffEvents.length === 0) {{
+            const noDiff = document.createElement("span");
+            noDiff.className = "diff-empty";
+            noDiff.textContent = "이전 스냅샷 대비 주요 변동 이벤트가 없습니다.";
+            diffList.appendChild(noDiff);
+          }} else {{
+            for (const ev of diffEvents) {{
+              const row = document.createElement("div");
+              row.className = "drawer-diff-item";
+              const l = document.createElement("span");
+              l.className = "drawer-diff-label";
+              l.textContent = ev.label;
+              const v = document.createElement("span");
+              v.className = "drawer-diff-val " + (ev.cls || "");
+              v.textContent = ev.value;
+              row.appendChild(l);
+              row.appendChild(v);
+              diffList.appendChild(row);
+            }}
+          }}
+          diffSec.appendChild(diffList);
+          drawerBody.appendChild(diffSec);
+        }}
+
+        drawerBackdrop.hidden = false;
+        drawerBackdrop.classList.add("open");
+        drawerEl.classList.add("open");
+        drawerEl.setAttribute("aria-hidden", "false");
+      }}
+
+      function closeDrawer() {{
+        if (!drawerEl || !drawerBackdrop) return;
+        activeDrawerStock = null;
+        drawerEl.classList.remove("open");
+        drawerEl.setAttribute("aria-hidden", "true");
+        drawerBackdrop.classList.remove("open");
+        drawerBackdrop.hidden = true;
+      }}
+
       function renderTable() {{
         tbody.textContent = "";
         const total = filteredStocks.length;
@@ -1184,9 +1859,11 @@ def generate_screener_html(
         if (total === 0) {{
           const tr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 9;
+          td.colSpan = 11;
           td.className = "empty-state";
-          td.textContent = "조건에 일치하는 종목이 없습니다.";
+          td.textContent = state.watchlistOnly
+            ? "관심종목으로 등록된 일치 종목이 없습니다. ☆ 아이콘을 눌러 관심종목을 추가하세요."
+            : "조건에 일치하는 종목이 없습니다.";
           tr.appendChild(td);
           tbody.appendChild(tr);
           pageInfo.textContent = "0 / 0";
@@ -1202,6 +1879,22 @@ def generate_screener_html(
 
         for (const s of slice) {{
           const tr = document.createElement("tr");
+          tr.addEventListener("click", () => openDrawer(s));
+
+          const watchTd = document.createElement("td");
+          const starBtn = document.createElement("button");
+          const watched = watchlist.has(stockKey(s));
+          starBtn.type = "button";
+          starBtn.className = "star-btn" + (watched ? " active" : "");
+          starBtn.textContent = watched ? "★" : "☆";
+          starBtn.setAttribute("aria-pressed", watched ? "true" : "false");
+          starBtn.setAttribute("aria-label", `${{s.name || s.code}} 관심종목 토글`);
+          starBtn.addEventListener("click", (ev) => {{
+            ev.stopPropagation();
+            toggleWatchlist(s);
+          }});
+          watchTd.appendChild(starBtn);
+          tr.appendChild(watchTd);
 
           const nameTd = document.createElement("td");
           const nameSpan = document.createElement("span");
@@ -1236,6 +1929,18 @@ def generate_screener_html(
 
           tr.appendChild(createCell(fmtInt(s.market_cap)));
           tr.appendChild(createCell(fmtFloat(s.per, 2), s.per === null ? "num-muted" : ""));
+
+          const disc = s.per_discount_pct;
+          const discCls =
+            disc === null || disc === undefined
+              ? "num-muted"
+              : disc > 0
+                ? "num-discount"
+                : disc < 0
+                  ? "num-premium"
+                  : "num-muted";
+          tr.appendChild(createCell(fmtDiscount(disc), discCls));
+
           tr.appendChild(createCell(fmtFloat(s.roe, 2), s.roe === null ? "num-muted" : ""));
           tr.appendChild(createCell(fmtFloat(s.foreign_ratio, 2), s.foreign_ratio === null ? "num-muted" : ""));
           tr.appendChild(createCell(fmtInt(s.volume)));
@@ -1556,6 +2261,35 @@ def generate_screener_html(
           state.page = 1;
           applyFiltersAndSort();
         }});
+      }});
+
+      if (watchlistToggleBtn) {{
+        watchlistToggleBtn.addEventListener("click", () => {{
+          state.watchlistOnly = !state.watchlistOnly;
+          watchlistToggleBtn.classList.toggle("active", state.watchlistOnly);
+          watchlistToggleBtn.setAttribute("aria-pressed", state.watchlistOnly ? "true" : "false");
+          state.page = 1;
+          applyFiltersAndSort();
+        }});
+      }}
+
+      if (drawerCloseBtn) {{
+        drawerCloseBtn.addEventListener("click", closeDrawer);
+      }}
+      if (drawerBackdrop) {{
+        drawerBackdrop.addEventListener("click", closeDrawer);
+      }}
+      if (drawerStarBtn) {{
+        drawerStarBtn.addEventListener("click", () => {{
+          if (activeDrawerStock) {{
+            toggleWatchlist(activeDrawerStock);
+          }}
+        }});
+      }}
+      document.addEventListener("keydown", (e) => {{
+        if (e.key === "Escape" && activeDrawerStock !== null) {{
+          closeDrawer();
+        }}
       }});
 
       document.querySelectorAll("thead th[data-sort]").forEach((th) => {{
