@@ -19,6 +19,7 @@ import os
 import sys
 
 from report_generator import generate_screener_html
+from snapshot_diff import diff_snapshots, load_snapshot
 
 
 def _is_positive(value: float | None) -> bool:
@@ -218,6 +219,12 @@ def main(argv: list[str] | None = None):
         help="분석할 JSON 데이터 파일 경로 (미지정 시 output/ 최신 파일 자동 탐색)",
     )
     parser.add_argument(
+        "--prev",
+        type=str,
+        default=None,
+        help="이전 스냅샷 파일 경로 (JSON 또는 CSV, HTML 리포트에 변동 추적 섹션 포함)",
+    )
+    parser.add_argument(
         "--html-report",
         nargs="?",
         const="",
@@ -248,6 +255,7 @@ def main(argv: list[str] | None = None):
         print(f"분석 대상: {json_files[0]}")
 
     stocks = load_data(filepath)
+    prev_stocks = load_snapshot(args.prev) if args.prev else None
 
     # 분석 실행
     print("\n" + "#" * 60)
@@ -270,7 +278,8 @@ def main(argv: list[str] | None = None):
 
     if args.html_report is not None:
         report_path = args.html_report or os.path.join(output_dir, "screener_report.html")
-        generate_screener_html(stocks, output_path=report_path)
+        diff_data = diff_snapshots(prev_stocks, stocks) if prev_stocks is not None else None
+        generate_screener_html(stocks, output_path=report_path, diff_data=diff_data)
         print(f"  -> HTML 리포트 저장: {report_path} ({len(stocks)}건)")
 
     print("\n분석 완료!")

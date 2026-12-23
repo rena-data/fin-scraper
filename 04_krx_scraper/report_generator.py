@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import os
@@ -19,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+from snapshot_diff import diff_snapshots, load_snapshot
 
 
 def _to_float_or_none(value: Any) -> float | None:
@@ -114,12 +117,214 @@ def _safe_json_for_html(data: Any) -> str:
     )
 
 
+def _esc(value: Any) -> str:
+    """임의 값을 HTML 안전 문자열로 이스케이프한다."""
+    if value is None:
+        return ""
+    return html.escape(str(value), quote=True)
+
+
+def _fmt_optional_float(value: Any, suffix: str = "", signed: bool = False) -> str:
+    num = _to_float_or_none(value)
+    if num is None:
+        return "-"
+    sign = "+" if signed and num > 0 else ""
+    return f"{sign}{num:.2f}{suffix}"
+
+
+def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
+    """diff_snapshots 결과를 XSS-safe 다크 테마 HTML 섹션으로 렌더링한다."""
+    if not diff_data:
+        return ""
+
+    summary = diff_data.get("summary") or {}
+    entered = diff_data.get("entered_undervalued") or []
+    exited = diff_data.get("exited_undervalued") or []
+    foreign_inflow = diff_data.get("top_foreign_inflow") or []
+    rank_movers = diff_data.get("rank_movers") or []
+    per_drops = diff_data.get("top_per_drop") or []
+
+    compared = _to_int(summary.get("compared"), 0)
+    added = _to_int(summary.get("added"), 0)
+    removed = _to_int(summary.get("removed"), 0)
+    entered_cnt = _to_int(summary.get("entered"), len(entered))
+    exited_cnt = _to_int(summary.get("exited"), len(exited))
+
+    def _render_value_badges(items: Sequence[Mapping[str, Any]], kind: str) -> str:
+        if not items:
+            empty_label = (
+                "신규 진입 종목이 없습니다." if kind == "entered" else "이탈 종목이 없습니다."
+            )
+            return f'<span class="diff-empty">{empty_label}</span>'
+        badge_cls = "diff-badge-entered" if kind == "entered" else "diff-badge-exited"
+        prefix = "진입" if kind == "entered" else "이탈"
+        chips: list[str] = []
+        for item in items:
+            name = _esc(item.get("name") or item.get("code") or "-")
+            code = _esc(item.get("code") or "")
+            code_part = f" ({code})" if code else ""
+            if kind == "entered":
+                per_txt = _fmt_optional_float(item.get("per"), "x")
+                roe_txt = _fmt_optional_float(item.get("roe"), "%")
+                detail = f"PER {per_txt} · ROE {roe_txt}"
+            else:
+                prev_per_txt = _fmt_optional_float(item.get("prev_per"), "x")
+                curr_per_txt = _fmt_optional_float(item.get("per"), "x")
+                detail = f"PER {prev_per_txt} → {curr_per_txt}"
+            chips.append(
+                f'<span class="diff-stock-badge {badge_cls}">'
+                f'<span class="diff-badge-tag">{prefix}</span>'
+                f'<span class="diff-badge-name">{name}{code_part}</span>'
+                f'<span class="diff-badge-meta">{_esc(detail)}</span>'
+                f"</span>"
+            )
+        return "".join(chips)
+
+    def _render_foreign_rows() -> str:
+        if not foreign_inflow:
+            return '<tr><td colspan="4" class="empty-state">외국인 순유입 종목이 없습니다.</td></tr>'
+        rows: list[str] = []
+        for item in foreign_inflow:
+            name = _esc(item.get("name") or "-")
+            code = _esc(item.get("code") or "")
+            prev_fr = _fmt_optional_float(item.get("prev_foreign_ratio"), "%")
+            curr_fr = _fmt_optional_float(item.get("curr_foreign_ratio"), "%")
+            diff_fr = _fmt_optional_float(item.get("foreign_diff"), "%p", signed=True)
+            rows.append(
+                "<tr>"
+                f'<td><span class="stock-name">{name}</span>'
+                f'<span class="stock-code">{code}</span></td>'
+                f"<td>{_esc(prev_fr)}</td>"
+                f"<td>{_esc(curr_fr)}</td>"
+                f'<td class="num-rise">{_esc(diff_fr)}</td>'
+                "</tr>"
+            )
+        return "".join(rows)
+
+    def _render_rank_rows() -> str:
+        if not rank_movers:
+            return '<tr><td colspan="4" class="empty-state">순위 상승 종목이 없습니다.</td></tr>'
+        rows: list[str] = []
+        for item in rank_movers:
+            name = _esc(item.get("name") or "-")
+            code = _esc(item.get("code") or "")
+            prev_rank = _to_int(item.get("prev_rank"), 0)
+            curr_rank = _to_int(item.get("curr_rank"), 0)
+            change = _to_int(item.get("rank_change"), 0)
+            rows.append(
+                "<tr>"
+                f'<td><span class="stock-name">{name}</span>'
+                f'<span class="stock-code">{code}</span></td>'
+                f"<td>{prev_rank:,}위</td>"
+                f"<td>{curr_rank:,}위</td>"
+                f'<td class="diff-pos">▲ +{change:,}</td>'
+                "</tr>"
+            )
+        return "".join(rows)
+
+    def _render_per_drop_panel() -> str:
+        if not per_drops:
+            return ""
+        rows: list[str] = []
+        for item in per_drops:
+            name = _esc(item.get("name") or "-")
+            code = _esc(item.get("code") or "")
+            prev_per = _fmt_optional_float(item.get("prev_per"), "x")
+            curr_per = _fmt_optional_float(item.get("curr_per"), "x")
+            drop = _fmt_optional_float(item.get("per_drop"), "x")
+            rows.append(
+                "<tr>"
+                f'<td><span class="stock-name">{name}</span>'
+                f'<span class="stock-code">{code}</span></td>'
+                f"<td>{_esc(prev_per)}</td>"
+                f"<td>{_esc(curr_per)}</td>"
+                f'<td class="diff-pos">-{_esc(drop)}</td>'
+                "</tr>"
+            )
+        return (
+            '<div class="diff-subpanel" style="margin-top: 14px;">'
+            '<h3 class="diff-subtitle">PER 압축(하락) TOP</h3>'
+            '<div class="table-wrap">'
+            '<table class="diff-table">'
+            "<thead><tr><th>종목명</th><th>이전 PER</th><th>현재 PER</th><th>하락폭</th></tr></thead>"
+            f"<tbody>{''.join(rows)}</tbody>"
+            "</table>"
+            "</div>"
+            "</div>"
+        )
+
+    return f"""
+    <section class="panel diff-panel" id="snapshot-diff-section" aria-label="스냅샷 변동 추적">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">📈 스냅샷 변동 추적</h2>
+          <p class="panel-desc">이전 스냅샷 대비 저평가 우량주(0 &lt; PER ≤ 10 · ROE ≥ 10%) 진입/이탈 및 외국인·시총 순위 변동 요약입니다.</p>
+        </div>
+        <div class="diff-summary-row">
+          <span class="diff-chip">비교 <strong>{compared:,}</strong></span>
+          <span class="diff-chip">신규 <strong>+{added:,}</strong></span>
+          <span class="diff-chip">제외 <strong>-{removed:,}</strong></span>
+          <span class="diff-chip chip-entered">저평가 진입 <strong>{entered_cnt:,}</strong></span>
+          <span class="diff-chip chip-exited">저평가 이탈 <strong>{exited_cnt:,}</strong></span>
+        </div>
+      </div>
+
+      <div class="diff-badges-grid">
+        <div class="diff-subpanel">
+          <h3 class="diff-subtitle">저평가 우량주 신규 진입 ({entered_cnt:,})</h3>
+          <div class="diff-badge-list" id="diff-entered-list">{_render_value_badges(entered, "entered")}</div>
+        </div>
+        <div class="diff-subpanel">
+          <h3 class="diff-subtitle">저평가 우량주 이탈 ({exited_cnt:,})</h3>
+          <div class="diff-badge-list" id="diff-exited-list">{_render_value_badges(exited, "exited")}</div>
+        </div>
+      </div>
+
+      <div class="diff-tables-grid">
+        <div class="diff-subpanel">
+          <h3 class="diff-subtitle">외국인 순유입 TOP</h3>
+          <div class="table-wrap">
+            <table class="diff-table" id="diff-foreign-table">
+              <thead>
+                <tr>
+                  <th>종목명</th>
+                  <th>이전(%)</th>
+                  <th>현재(%)</th>
+                  <th>증감</th>
+                </tr>
+              </thead>
+              <tbody>{_render_foreign_rows()}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="diff-subpanel">
+          <h3 class="diff-subtitle">시가총액 순위 상승 TOP</h3>
+          <div class="table-wrap">
+            <table class="diff-table" id="diff-rank-table">
+              <thead>
+                <tr>
+                  <th>종목명</th>
+                  <th>이전 순위</th>
+                  <th>현재 순위</th>
+                  <th>변동</th>
+                </tr>
+              </thead>
+              <tbody>{_render_rank_rows()}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      {_render_per_drop_panel()}
+    </section>"""
+
+
 def generate_screener_html(
     stocks: Sequence[Mapping[str, Any] | Any],
     output_path: str | os.PathLike[str] | None = None,
     *,
     title: str = "KRX 종목 스크리너 리포트",
     collected_at: str | None = None,
+    diff_data: Mapping[str, Any] | None = None,
 ) -> str:
     """
     종목 리스트로부터 외부 의존성 없는 다크 테마 인터랙티브 HTML 리포트를 생성한다.
@@ -129,6 +334,7 @@ def generate_screener_html(
         output_path: 지정 시 해당 경로에 UTF-8 HTML 파일로 저장.
         title: 리포트 제목.
         collected_at: 데이터 수집 시각 문자열 (미지정 시 현재 시각).
+        diff_data: 이전 스냅샷 비교 결과(diff_snapshots 반환값, 선택).
 
     Returns:
         생성된 전체 HTML 문자열.
@@ -142,6 +348,7 @@ def generate_screener_html(
 
     median_per_display = f"{kpis['median_per']:.2f}x" if kpis["median_per"] is not None else "-"
     stocks_json = _safe_json_for_html(normalized)
+    diff_section_html = _render_diff_section(diff_data)
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="ko">
@@ -580,6 +787,131 @@ def generate_screener_html(
       opacity: 0.4;
       cursor: not-allowed;
     }}
+
+    /* Snapshot Diff Section */
+    .diff-summary-row {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }}
+    .diff-chip {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }}
+    .diff-chip strong {{
+      color: var(--text);
+    }}
+    .diff-chip.chip-entered {{
+      border-color: rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.1);
+      color: #6ee7b7;
+    }}
+    .diff-chip.chip-entered strong {{
+      color: var(--emerald);
+    }}
+    .diff-chip.chip-exited {{
+      border-color: rgba(244, 63, 94, 0.45);
+      background: rgba(244, 63, 94, 0.1);
+      color: #fda4af;
+    }}
+    .diff-chip.chip-exited strong {{
+      color: var(--rise);
+    }}
+    .diff-badges-grid,
+    .diff-tables-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }}
+    .diff-badges-grid {{
+      margin-bottom: 14px;
+    }}
+    @media (max-width: 860px) {{
+      .diff-badges-grid,
+      .diff-tables-grid {{
+        grid-template-columns: 1fr;
+      }}
+    }}
+    .diff-subpanel {{
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }}
+    .diff-subtitle {{
+      margin: 0 0 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text);
+    }}
+    .diff-badge-list {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }}
+    .diff-stock-badge {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      border: 1px solid transparent;
+    }}
+    .diff-badge-entered {{
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.35);
+      color: var(--text);
+    }}
+    .diff-badge-exited {{
+      background: rgba(244, 63, 94, 0.12);
+      border-color: rgba(244, 63, 94, 0.35);
+      color: var(--text);
+    }}
+    .diff-badge-tag {{
+      font-weight: 700;
+      font-size: 0.7rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+    }}
+    .diff-badge-entered .diff-badge-tag {{
+      background: rgba(16, 185, 129, 0.25);
+      color: #6ee7b7;
+    }}
+    .diff-badge-exited .diff-badge-tag {{
+      background: rgba(244, 63, 94, 0.25);
+      color: #fda4af;
+    }}
+    .diff-badge-name {{
+      font-weight: 600;
+    }}
+    .diff-badge-meta {{
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }}
+    .diff-empty {{
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }}
+    .diff-table thead th {{
+      cursor: default;
+    }}
+    .diff-table thead th:nth-child(2),
+    .diff-table tbody td:nth-child(2) {{
+      text-align: right;
+    }}
+    .diff-pos {{
+      color: var(--emerald);
+      font-weight: 600;
+    }}
   </style>
 </head>
 <body>
@@ -617,7 +949,7 @@ def generate_screener_html(
         <span class="kpi-sub">0 &lt; PER ≤ 10 (가치주 4사분면 {kpis["value_quadrant_count"]:,}종목)</span>
       </article>
     </section>
-
+{diff_section_html}
     <section class="panel" aria-label="PER ROE 4사분면 산점도">
       <div class="panel-header">
         <div>
@@ -1273,3 +1605,52 @@ def generate_screener_html(
         target.write_text(html_doc, encoding="utf-8")
 
     return html_doc
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI 진입점: 스냅샷 파일로부터 HTML 리포트를 생성하고 --prev 지정 시 변동 추적 섹션을 포함한다."""
+    parser = argparse.ArgumentParser(description="KRX 종목 스크리너 독립형 HTML 리포트 생성기")
+    parser.add_argument("--input", required=True, help="현재 스냅샷 파일 경로 (JSON 또는 CSV)")
+    parser.add_argument(
+        "--prev",
+        default=None,
+        help="이전 스냅샷 파일 경로 (JSON 또는 CSV, 지정 시 스냅샷 변동 추적 섹션 추가)",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="출력 HTML 파일 경로 (미지정 시 output/screener_report.html)",
+    )
+    parser.add_argument(
+        "--title",
+        default="KRX 종목 스크리너 리포트",
+        help="HTML 리포트 제목",
+    )
+    parser.add_argument(
+        "--top-n",
+        type=int,
+        default=10,
+        help="변동 추적 랭킹별 최대 표시 종목 수 (기본값: 10)",
+    )
+    args = parser.parse_args(argv)
+
+    curr_stocks = load_snapshot(args.input)
+    diff_data = None
+    if args.prev:
+        prev_stocks = load_snapshot(args.prev)
+        diff_data = diff_snapshots(prev_stocks, curr_stocks, top_n=args.top_n)
+
+    output_path = args.output or os.path.join(
+        os.path.dirname(__file__), "output", "screener_report.html"
+    )
+    generate_screener_html(
+        curr_stocks,
+        output_path=output_path,
+        title=args.title,
+        diff_data=diff_data,
+    )
+    print(f"HTML 리포트 생성 완료: {output_path} ({len(curr_stocks)}건)")
+
+
+if __name__ == "__main__":
+    main()
