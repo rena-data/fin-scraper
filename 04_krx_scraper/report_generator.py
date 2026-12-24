@@ -241,11 +241,11 @@ def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
         extra_chips = "".join(_make_chip(item) for item in remaining)
         return (
             f"{visible_chips}"
-            f'<details class="diff-more-toggle" style="width:100%;margin-top:8px;">'
-            f'<summary style="cursor:pointer;font-size:12px;color:#93c5fd;font-weight:600;user-select:none;">'
+            f'<details class="diff-more-toggle">'
+            f'<summary class="diff-more-summary">'
             f"+ {len(remaining):,}개 더 보기 (전체 {len(items):,}개)"
             f"</summary>"
-            f'<div class="diff-badge-list" style="margin-top:8px;max-height:240px;overflow-y:auto;">'
+            f'<div class="diff-badge-list diff-more-list">'
             f"{extra_chips}"
             f"</div></details>"
         )
@@ -437,51 +437,51 @@ def generate_screener_html(
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 8px;
+      gap: 6px;
     }
     .live-controls {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: flex-end;
-      gap: 8px;
+      gap: 6px;
     }
     .live-btn {
       appearance: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 7px 13px;
-      border-radius: 8px;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: var(--radius);
       border: 1px solid var(--border);
-      background: var(--card);
+      background: var(--surface);
       color: var(--text);
-      font-size: 0.82rem;
-      font-weight: 600;
+      font-size: 12px;
+      font-weight: 500;
       cursor: pointer;
-      transition: all 0.14s ease;
+      transition: background 0.12s ease, border-color 0.12s ease;
     }
     .live-btn:hover:not(:disabled) {
-      border-color: var(--accent);
-      background: var(--card-hover);
+      border-color: var(--border-strong);
+      background: var(--surface-alt);
     }
     .live-btn-primary {
-      background: rgba(16, 185, 129, 0.16);
-      border-color: rgba(16, 185, 129, 0.55);
-      color: #6ee7b7;
+      background: var(--surface-alt);
+      border-color: rgba(63, 185, 80, 0.45);
+      color: var(--text);
     }
     .live-btn-primary:hover:not(:disabled) {
-      background: rgba(16, 185, 129, 0.26);
+      background: rgba(63, 185, 80, 0.14);
       border-color: var(--emerald);
-      color: #a7f3d0;
+      color: var(--text);
     }
     .live-btn:disabled {
-      opacity: 0.55;
+      opacity: 0.5;
       cursor: wait;
     }
     .live-status {
-      font-size: 0.78rem;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
       min-height: 1.2em;
     }
@@ -579,24 +579,25 @@ def generate_screener_html(
   <title>{escaped_title}</title>
   <style>
     :root {{
-      --bg: #0b0f17;
-      --bg-elevated: #111827;
-      --card: #151e2e;
-      --card-hover: #1b263b;
-      --border: #243247;
-      --text: #e2e8f0;
-      --text-muted: #94a3b8;
-      --accent: #38bdf8;
-      --emerald: #10b981;
-      --emerald-soft: rgba(16, 185, 129, 0.14);
-      --rise: #f43f5e;
-      --fall: #3b82f6;
-      --amber: #f59e0b;
-      --kospi: #38bdf8;
-      --kosdaq: #a78bfa;
-      --radius: 12px;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --bg: #0D1117;
+      --surface: #161B22;
+      --surface-alt: #1C2128;
+      --border: #21262D;
+      --border-strong: #30363D;
+      --text: #E6EDF3;
+      --muted: #8B949E;
+      --accent: #58A6FF;
+      --emerald: #3FB950;
+      --emerald-soft: rgba(63, 185, 80, 0.12);
+      --rise: #F04452;
+      --fall: #3182F6;
+      --amber: #D29922;
+      --kospi: #58A6FF;
+      --kosdaq: #A371F7;
+      --radius: 6px;
+      --radius-lg: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
     }}
     * {{ box-sizing: border-box; }}
     html, body {{
@@ -605,13 +606,14 @@ def generate_screener_html(
       background: var(--bg);
       color: var(--text);
       font-family: var(--font-sans);
-      line-height: 1.5;
+      font-size: 14px;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }}
     .container {{
-      max-width: 1360px;
+      max-width: 1400px;
       margin: 0 auto;
-      padding: 28px 20px 64px;
+      padding: 20px 20px 52px;
     }}
     header {{
       display: flex;
@@ -619,36 +621,38 @@ def generate_screener_html(
       justify-content: space-between;
       align-items: flex-end;
       gap: 12px;
-      margin-bottom: 24px;
-      padding-bottom: 18px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
       border-bottom: 1px solid var(--border);
     }}
     header h1 {{
       margin: 0;
-      font-size: 1.65rem;
+      font-size: 1.38rem;
       font-weight: 700;
       letter-spacing: -0.02em;
+      color: var(--text);
     }}
     .subtitle {{
-      margin: 4px 0 0;
-      font-size: 0.9rem;
-      color: var(--text-muted);
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
     }}
     .meta-badge {{
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 6px 12px;
-      background: var(--card);
+      gap: 7px;
+      padding: 5px 10px;
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 999px;
-      font-size: 0.82rem;
-      color: var(--text-muted);
+      border-radius: var(--radius);
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
     }}
     .meta-dot {{
-      width: 8px;
-      height: 8px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
       background: var(--emerald);
       display: inline-block;
@@ -658,8 +662,8 @@ def generate_screener_html(
     .kpi-grid {{
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
-      margin-bottom: 24px;
+      gap: 10px;
+      margin-bottom: 16px;
     }}
     @media (max-width: 960px) {{
       .kpi-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
@@ -668,59 +672,67 @@ def generate_screener_html(
       .kpi-grid {{ grid-template-columns: 1fr; }}
     }}
     .kpi-card {{
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px 20px;
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
     }}
     .kpi-card.highlight {{
-      border-color: rgba(16, 185, 129, 0.45);
-      background: linear-gradient(180deg, rgba(16, 185, 129, 0.08), var(--card));
+      border-color: var(--border);
+      border-left: 2px solid var(--emerald);
+      background: var(--surface);
     }}
     .kpi-label {{
-      font-size: 0.82rem;
-      color: var(--text-muted);
-      font-weight: 500;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-weight: 600;
+      letter-spacing: 0.02em;
     }}
     .kpi-value {{
-      font-size: 1.7rem;
+      font-size: 1.52rem;
       font-weight: 700;
       letter-spacing: -0.02em;
       font-variant-numeric: tabular-nums;
+      color: var(--text);
+      line-height: 1.25;
     }}
     .kpi-sub {{
-      font-size: 0.8rem;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
     }}
 
     /* Panel */
     .panel {{
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      margin-bottom: 22px;
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      margin-bottom: 16px;
     }}
     .panel-header {{
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      gap: 12px;
-      margin-bottom: 14px;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
     }}
     .panel-title {{
       margin: 0;
-      font-size: 1.05rem;
+      font-size: 0.96rem;
       font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
     }}
     .panel-desc {{
-      font-size: 0.82rem;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--muted);
       margin: 2px 0 0;
     }}
 
@@ -728,34 +740,34 @@ def generate_screener_html(
     .legend {{
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
-      font-size: 0.8rem;
-      color: var(--text-muted);
+      gap: 12px;
+      font-size: 12px;
+      color: var(--muted);
       align-items: center;
     }}
     .legend-item {{
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
     }}
     .legend-swatch {{
-      width: 10px;
-      height: 10px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       display: inline-block;
     }}
     .legend-swatch.quad {{
-      border-radius: 3px;
-      background: rgba(16, 185, 129, 0.35);
+      border-radius: 2px;
+      background: rgba(63, 185, 80, 0.25);
       border: 1px solid var(--emerald);
     }}
     .chart-wrap {{
       position: relative;
       width: 100%;
-      height: 410px;
-      background: var(--bg-elevated);
+      height: 390px;
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: var(--radius);
       overflow: hidden;
     }}
     #scatter-canvas {{
@@ -769,15 +781,15 @@ def generate_screener_html(
       pointer-events: none;
       z-index: 20;
       min-width: 210px;
-      background: rgba(11, 15, 23, 0.96);
-      border: 1px solid var(--accent);
-      border-radius: 10px;
-      padding: 10px 12px;
-      font-size: 0.8rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 9px 11px;
+      font-size: 12px;
       color: var(--text);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
       opacity: 0;
-      transform: translateY(4px);
+      transform: translateY(3px);
       transition: opacity 0.1s ease;
     }}
     .tooltip.visible {{
@@ -785,9 +797,11 @@ def generate_screener_html(
       transform: translateY(0);
     }}
     .tooltip-title {{
-      font-weight: 700;
-      font-size: 0.88rem;
+      font-weight: 600;
+      font-size: 12.5px;
       margin-bottom: 6px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       gap: 8px;
@@ -796,8 +810,9 @@ def generate_screener_html(
       display: flex;
       justify-content: space-between;
       gap: 12px;
-      color: var(--text-muted);
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
+      line-height: 1.5;
     }}
     .tooltip-row strong {{
       color: var(--text);
@@ -805,90 +820,104 @@ def generate_screener_html(
     }}
     .chart-footnote {{
       margin-top: 8px;
-      font-size: 0.78rem;
-      color: var(--text-muted);
+      font-size: 11.5px;
+      color: var(--muted);
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 8px;
+      font-variant-numeric: tabular-nums;
     }}
 
     /* Controls */
     .controls {{
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      margin-bottom: 14px;
+      gap: 10px;
+      margin-bottom: 12px;
     }}
     .controls-row {{
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
       justify-content: space-between;
     }}
     .search-group {{
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
       align-items: center;
       flex: 1 1 320px;
     }}
     .search-input {{
       flex: 1 1 240px;
-      max-width: 380px;
-      background: var(--bg-elevated);
+      max-width: 360px;
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 12px;
+      border-radius: var(--radius);
+      padding: 7px 10px;
       color: var(--text);
-      font-size: 0.9rem;
+      font-size: 13px;
       outline: none;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }}
+    .search-input::placeholder {{
+      color: var(--muted);
     }}
     .search-input:focus {{
-      border-color: var(--accent);
+      border-color: var(--border-strong);
+      background: var(--surface-alt);
     }}
     .select-input {{
-      background: var(--bg-elevated);
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 9px 10px;
+      border-radius: var(--radius);
+      padding: 7px 10px;
       color: var(--text);
-      font-size: 0.85rem;
+      font-size: 12.5px;
       outline: none;
+    }}
+    .select-input:focus {{
+      border-color: var(--border-strong);
     }}
     .pills {{
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }}
     .pill {{
       appearance: none;
-      background: var(--bg-elevated);
-      color: var(--text-muted);
+      background: var(--bg);
+      color: var(--muted);
       border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 6px 13px;
-      font-size: 0.82rem;
+      border-radius: var(--radius);
+      padding: 5px 10px;
+      font-size: 12px;
       font-weight: 500;
       cursor: pointer;
-      transition: all 0.14s ease;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
     }}
     .pill:hover {{
-      border-color: var(--accent);
+      background: var(--surface-alt);
+      border-color: var(--border-strong);
       color: var(--text);
     }}
     .pill.active {{
-      background: rgba(56, 189, 248, 0.16);
-      border-color: var(--accent);
-      color: var(--accent);
+      background: var(--surface-alt);
+      border-color: var(--text);
+      color: var(--text);
       font-weight: 600;
     }}
     .pill .pill-count {{
       margin-left: 5px;
-      font-size: 0.75rem;
-      opacity: 0.8;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
+    }}
+    .pill.active .pill-count {{
+      color: var(--text);
     }}
 
     /* Table */
@@ -896,28 +925,32 @@ def generate_screener_html(
       width: 100%;
       overflow-x: auto;
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: var(--radius);
+      background: var(--bg);
     }}
     table {{
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.86rem;
+      font-size: 13px;
       font-variant-numeric: tabular-nums;
+      line-height: 1.35;
     }}
     thead th {{
-      background: var(--bg-elevated);
-      color: var(--text-muted);
+      background: var(--surface-alt);
+      color: var(--muted);
+      font-size: 11.5px;
       font-weight: 600;
       text-align: right;
-      padding: 11px 12px;
+      padding: 8px 10px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
       cursor: pointer;
       user-select: none;
+      letter-spacing: 0.01em;
     }}
     #screener-table thead th:first-child {{
       text-align: center;
-      width: 44px;
+      width: 40px;
       cursor: default;
     }}
     #screener-table thead th:nth-child(2),
@@ -928,25 +961,31 @@ def generate_screener_html(
       color: var(--text);
     }}
     thead th.sorted {{
-      color: var(--accent);
+      color: var(--text);
     }}
     tbody tr {{
-      border-bottom: 1px solid rgba(36, 50, 71, 0.65);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      transition: background 0.08s ease;
+    }}
+    tbody tr:last-child {{
+      border-bottom: none;
     }}
     #screener-table tbody tr {{
       cursor: pointer;
     }}
     tbody tr:hover {{
-      background: var(--card-hover);
+      background: var(--surface-alt);
     }}
     tbody td {{
-      padding: 10px 12px;
+      padding: 6px 10px;
       text-align: right;
       white-space: nowrap;
+      font-variant-numeric: tabular-nums;
     }}
     #screener-table tbody td:first-child {{
       text-align: center;
-      padding: 8px 6px;
+      padding: 5px 6px;
     }}
     #screener-table tbody td:nth-child(2),
     #screener-table tbody td:nth-child(3) {{
@@ -956,75 +995,85 @@ def generate_screener_html(
       appearance: none;
       background: transparent;
       border: 1px solid transparent;
-      border-radius: 6px;
-      color: var(--text-muted);
-      font-size: 1.05rem;
+      border-radius: 4px;
+      color: var(--muted);
+      font-size: 14px;
       line-height: 1;
-      padding: 4px 6px;
+      padding: 3px 5px;
       cursor: pointer;
-      transition: transform 0.12s ease, color 0.12s ease, background 0.12s ease;
+      transition: color 0.12s ease, background 0.12s ease;
     }}
     .star-btn:hover {{
       color: var(--amber);
-      background: rgba(245, 158, 11, 0.12);
-      transform: scale(1.1);
+      background: var(--surface-alt);
     }}
     .star-btn.active {{
       color: var(--amber);
     }}
     .pill-watchlist {{
-      border-color: rgba(245, 158, 11, 0.35);
-      color: #fcd34d;
+      border-color: var(--border);
+      color: var(--muted);
     }}
     .pill-watchlist:hover {{
-      border-color: var(--amber);
-      color: #fde68a;
+      border-color: var(--border-strong);
+      color: var(--text);
     }}
     .pill-watchlist.active {{
-      background: rgba(245, 158, 11, 0.18);
+      background: var(--surface-alt);
       border-color: var(--amber);
-      color: #fde68a;
+      color: var(--text);
       font-weight: 600;
     }}
     .num-discount {{ color: var(--emerald); font-weight: 600; }}
     .num-premium {{ color: var(--rise); }}
     .stock-name {{
       font-weight: 600;
+      font-size: 13px;
       color: var(--text);
     }}
     .stock-code {{
       display: block;
       font-family: var(--font-mono);
-      font-size: 0.75rem;
-      color: var(--text-muted);
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
     }}
     .badge {{
       display: inline-block;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 0.72rem;
-      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      font-family: var(--font-mono);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
     }}
     .badge-kospi {{
-      background: rgba(56, 189, 248, 0.14);
-      color: var(--kospi);
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--muted);
     }}
     .badge-kosdaq {{
-      background: rgba(167, 139, 250, 0.15);
-      color: var(--kosdaq);
+      background: var(--surface-alt);
+      border-color: var(--border);
+      color: var(--muted);
     }}
     .badge-value {{
-      background: var(--emerald-soft);
+      background: var(--surface);
+      border-color: rgba(63, 185, 80, 0.35);
       color: var(--emerald);
+      font-family: var(--font-sans);
       margin-left: 6px;
     }}
-    .num-rise {{ color: var(--rise); }}
-    .num-fall {{ color: var(--fall); }}
-    .num-muted {{ color: var(--text-muted); }}
+    .num-rise {{ color: var(--rise); font-weight: 600; }}
+    .num-fall {{ color: var(--fall); font-weight: 600; }}
+    .num-muted {{ color: var(--muted); }}
     .empty-state {{
       text-align: center;
-      padding: 36px 16px;
-      color: var(--text-muted);
+      padding: 32px 16px;
+      color: var(--muted);
+      font-size: 13px;
     }}
 
     /* Pagination */
@@ -1034,9 +1083,10 @@ def generate_screener_html(
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      margin-top: 14px;
-      font-size: 0.82rem;
-      color: var(--text-muted);
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
     }}
     .page-btns {{
       display: flex;
@@ -1044,13 +1094,18 @@ def generate_screener_html(
       gap: 6px;
     }}
     .page-btn {{
-      background: var(--bg-elevated);
+      background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 5px 10px;
-      font-size: 0.8rem;
+      border-radius: var(--radius);
+      padding: 4px 10px;
+      font-size: 12px;
       cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }}
+    .page-btn:hover:not(:disabled) {{
+      background: var(--surface-alt);
+      border-color: var(--border-strong);
     }}
     .page-btn:disabled {{
       opacity: 0.4;
@@ -1061,35 +1116,36 @@ def generate_screener_html(
     .diff-summary-row {{
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }}
     .diff-chip {{
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--bg-elevated);
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: var(--radius);
+      background: var(--bg);
       border: 1px solid var(--border);
-      font-size: 0.78rem;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--muted);
       font-variant-numeric: tabular-nums;
     }}
     .diff-chip strong {{
       color: var(--text);
+      font-family: var(--font-mono);
     }}
     .diff-chip.chip-entered {{
-      border-color: rgba(16, 185, 129, 0.45);
-      background: rgba(16, 185, 129, 0.1);
-      color: #6ee7b7;
+      border-color: var(--border);
+      background: var(--bg);
+      color: var(--muted);
     }}
     .diff-chip.chip-entered strong {{
       color: var(--emerald);
     }}
     .diff-chip.chip-exited {{
-      border-color: rgba(244, 63, 94, 0.45);
-      background: rgba(244, 63, 94, 0.1);
-      color: #fda4af;
+      border-color: var(--border);
+      background: var(--bg);
+      color: var(--muted);
     }}
     .diff-chip.chip-exited strong {{
       color: var(--rise);
@@ -1098,10 +1154,10 @@ def generate_screener_html(
     .diff-tables-grid {{
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
+      gap: 12px;
     }}
     .diff-badges-grid {{
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }}
     @media (max-width: 860px) {{
       .diff-badges-grid,
@@ -1110,76 +1166,100 @@ def generate_screener_html(
       }}
     }}
     .diff-subpanel {{
-      background: var(--bg-elevated);
+      background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px;
+      border-radius: var(--radius);
+      padding: 12px 14px;
     }}
     .diff-subtitle {{
       margin: 0 0 10px;
-      font-size: 0.88rem;
+      font-size: 12.5px;
       font-weight: 600;
       color: var(--text);
     }}
     .diff-badge-list {{
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
+    }}
+    .diff-more-toggle {{
+      width: 100%;
+      margin-top: 8px;
+    }}
+    .diff-more-summary {{
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      user-select: none;
+    }}
+    .diff-more-summary:hover {{
+      color: var(--text);
+    }}
+    .diff-more-list {{
+      margin-top: 8px;
+      max-height: 240px;
+      overflow-y: auto;
     }}
     .diff-stock-badge {{
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 10px;
-      border-radius: 8px;
-      font-size: 0.78rem;
-      border: 1px solid transparent;
+      padding: 4px 8px;
+      border-radius: var(--radius);
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
     }}
     .diff-badge-entered {{
-      background: rgba(16, 185, 129, 0.12);
-      border-color: rgba(16, 185, 129, 0.35);
+      background: var(--surface);
+      border-color: var(--border);
       color: var(--text);
     }}
     .diff-badge-exited {{
-      background: rgba(244, 63, 94, 0.12);
-      border-color: rgba(244, 63, 94, 0.35);
+      background: var(--surface);
+      border-color: var(--border);
       color: var(--text);
     }}
     .diff-badge-tag {{
-      font-weight: 700;
-      font-size: 0.7rem;
-      padding: 1px 6px;
-      border-radius: 999px;
+      font-weight: 600;
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
     }}
     .diff-badge-entered .diff-badge-tag {{
-      background: rgba(16, 185, 129, 0.25);
-      color: #6ee7b7;
+      color: var(--emerald);
     }}
     .diff-badge-exited .diff-badge-tag {{
-      background: rgba(244, 63, 94, 0.25);
-      color: #fda4af;
+      color: var(--rise);
     }}
     .diff-badge-name {{
       font-weight: 600;
     }}
     .diff-badge-meta {{
-      color: var(--text-muted);
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
       font-variant-numeric: tabular-nums;
     }}
     .diff-empty {{
-      font-size: 0.82rem;
-      color: var(--text-muted);
+      font-size: 12.5px;
+      color: var(--muted);
     }}
     .diff-table thead th {{
       cursor: default;
+      text-align: right;
+    }}
+    .diff-table tbody td {{
+      text-align: right;
+      font-variant-numeric: tabular-nums;
     }}
     .diff-table thead th:first-child,
     .diff-table tbody td:first-child {{
       text-align: left;
-    }}
-    .diff-table thead th:nth-child(2),
-    .diff-table tbody td:nth-child(2) {{
-      text-align: right;
     }}
     .diff-pos {{
       color: var(--emerald);
@@ -1190,10 +1270,10 @@ def generate_screener_html(
     .drawer-backdrop {{
       position: fixed;
       inset: 0;
-      background: rgba(2, 6, 23, 0.68);
+      background: rgba(1, 4, 9, 0.72);
       z-index: 90;
       opacity: 0;
-      transition: opacity 0.2s ease;
+      transition: opacity 0.18s ease;
     }}
     .drawer-backdrop.open {{
       opacity: 1;
@@ -1203,15 +1283,15 @@ def generate_screener_html(
       top: 0;
       right: 0;
       height: 100vh;
-      width: min(460px, 94vw);
-      background: var(--bg-elevated);
+      width: min(440px, 94vw);
+      background: var(--bg);
       border-left: 1px solid var(--border);
-      box-shadow: -14px 0 36px rgba(0, 0, 0, 0.55);
+      box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
       z-index: 100;
       display: flex;
       flex-direction: column;
       transform: translateX(100%);
-      transition: transform 0.22s ease;
+      transition: transform 0.2s ease;
       visibility: hidden;
     }}
     .drawer.open {{
@@ -1223,29 +1303,30 @@ def generate_screener_html(
       justify-content: space-between;
       align-items: flex-start;
       gap: 12px;
-      padding: 20px 20px 16px;
+      padding: 16px 18px 14px;
       border-bottom: 1px solid var(--border);
-      background: var(--card);
+      background: var(--surface);
     }}
     .drawer-title-group {{
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
     }}
     .drawer-title {{
       margin: 0;
-      font-size: 1.2rem;
+      font-size: 1.12rem;
       font-weight: 700;
       word-break: break-word;
+      color: var(--text);
     }}
     .drawer-meta {{
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      font-size: 0.8rem;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--muted);
       font-family: var(--font-mono);
     }}
     .drawer-actions {{
@@ -1256,78 +1337,80 @@ def generate_screener_html(
     }}
     .drawer-close {{
       appearance: none;
-      background: var(--bg-elevated);
+      background: var(--bg);
       border: 1px solid var(--border);
-      color: var(--text-muted);
-      border-radius: 8px;
-      width: 34px;
-      height: 34px;
-      font-size: 1.1rem;
+      color: var(--muted);
+      border-radius: var(--radius);
+      width: 30px;
+      height: 30px;
+      font-size: 16px;
       line-height: 1;
       cursor: pointer;
     }}
     .drawer-close:hover {{
       color: var(--text);
-      border-color: var(--accent);
+      border-color: var(--border-strong);
+      background: var(--surface-alt);
     }}
     .drawer-body {{
       flex: 1;
       overflow-y: auto;
-      padding: 18px 20px 28px;
+      padding: 16px 18px 24px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 16px;
     }}
     .drawer-section-title {{
-      margin: 0 0 10px;
-      font-size: 0.86rem;
+      margin: 0 0 8px;
+      font-size: 12px;
       font-weight: 600;
-      color: var(--text-muted);
-      letter-spacing: 0.01em;
+      color: var(--muted);
+      letter-spacing: 0.02em;
     }}
     .drawer-grid {{
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 8px;
     }}
     .drawer-metric {{
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
+      border-radius: var(--radius);
+      padding: 9px 11px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }}
     .drawer-metric-label {{
-      font-size: 0.74rem;
-      color: var(--text-muted);
+      font-size: 11px;
+      color: var(--muted);
     }}
     .drawer-metric-value {{
-      font-size: 0.98rem;
+      font-size: 14px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
+      color: var(--text);
     }}
     .discount-card {{
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px;
+      border-radius: var(--radius);
+      padding: 12px 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
     }}
     .discount-header {{
       display: flex;
       justify-content: space-between;
       align-items: baseline;
       gap: 8px;
-      font-size: 0.84rem;
+      font-size: 12.5px;
     }}
     .discount-bar-track {{
       position: relative;
-      height: 12px;
-      border-radius: 999px;
+      height: 10px;
+      border-radius: 4px;
       background: var(--bg);
       border: 1px solid var(--border);
       overflow: hidden;
@@ -1337,48 +1420,48 @@ def generate_screener_html(
       left: 50%;
       top: 0;
       bottom: 0;
-      width: 2px;
-      background: rgba(148, 163, 184, 0.55);
-      transform: translateX(-1px);
+      width: 1px;
+      background: var(--muted);
       z-index: 2;
     }}
     .discount-bar-fill {{
       position: absolute;
       top: 0;
       bottom: 0;
-      border-radius: 999px;
+      border-radius: 3px;
     }}
     .discount-bar-fill.discount {{
-      background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), var(--emerald));
+      background: var(--emerald);
     }}
     .discount-bar-fill.premium {{
-      background: linear-gradient(90deg, var(--rise), rgba(244, 63, 94, 0.55));
+      background: var(--rise);
     }}
     .discount-scale {{
       display: flex;
       justify-content: space-between;
-      font-size: 0.72rem;
-      color: var(--text-muted);
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--font-mono);
       font-variant-numeric: tabular-nums;
     }}
     .drawer-diff-list {{
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }}
     .drawer-diff-item {{
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
+      border-radius: var(--radius);
+      padding: 8px 11px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      font-size: 0.82rem;
+      font-size: 12.5px;
     }}
     .drawer-diff-label {{
-      color: var(--text-muted);
+      color: var(--muted);
     }}
     .drawer-diff-val {{
       font-weight: 600;
@@ -2163,14 +2246,14 @@ def generate_screener_html(
         const qx1 = xScale(PER_SPLIT);
         const qy0 = yScale(Y_MAX);
         const qy1 = yScale(ROE_SPLIT);
-        ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
+        ctx.fillStyle = "rgba(63, 185, 80, 0.08)";
         ctx.fillRect(qx0, qy0, qx1 - qx0, qy1 - qy0);
 
         // Grid lines
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+        ctx.strokeStyle = "rgba(139, 148, 158, 0.12)";
         ctx.lineWidth = 1;
-        ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.fillStyle = "#94a3b8";
+        ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillStyle = "#8B949E";
 
         for (let x = 0; x <= X_MAX; x += 5) {{
           const px = xScale(x);
@@ -2194,7 +2277,7 @@ def generate_screener_html(
 
         // Zero ROE line
         const zeroY = yScale(0);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.strokeStyle = "rgba(139, 148, 158, 0.3)";
         ctx.beginPath();
         ctx.moveTo(pad.left, zeroY);
         ctx.lineTo(pad.left + plotW, zeroY);
@@ -2202,9 +2285,9 @@ def generate_screener_html(
 
         // Quadrant split lines (PER=10, ROE=15)
         ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
-        ctx.lineWidth = 1.3;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(63, 185, 80, 0.55)";
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(qx1, pad.top);
         ctx.lineTo(qx1, pad.top + plotH);
@@ -2215,11 +2298,11 @@ def generate_screener_html(
 
         // Quadrant labels
         ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
-        ctx.fillStyle = "#34d399";
+        ctx.fillStyle = "#3FB950";
         ctx.textAlign = "left";
         ctx.fillText("가치주 영역 (PER≤10 · ROE≥15%)", qx0 + 8, qy0 + 18);
 
-        ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
+        ctx.fillStyle = "rgba(139, 148, 158, 0.55)";
         ctx.textAlign = "right";
         ctx.fillText("고평가 · 고수익", pad.left + plotW - 8, qy0 + 18);
         ctx.fillText("고평가 · 저수익", pad.left + plotW - 8, pad.top + plotH - 8);
@@ -2227,8 +2310,8 @@ def generate_screener_html(
         ctx.fillText("저PER · 저수익", qx0 + 8, pad.top + plotH - 8);
 
         // Axis titles
-        ctx.fillStyle = "#cbd5e1";
-        ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = "#8B949E";
+        ctx.font = "600 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("PER (배)", pad.left + plotW / 2, H - 8);
         ctx.save();
@@ -2251,14 +2334,14 @@ def generate_screener_html(
           }}
           const cx = xScale(s.per);
           const cy = yScale(s.roe);
-          const r = Math.max(3.2, Math.min(9.5, Math.log10(Math.max(10, s.market_cap)) * 1.45));
+          const r = Math.max(3, Math.min(8.5, Math.log10(Math.max(10, s.market_cap)) * 1.4));
           plottedPoints.push({{ stock: s, x: cx, y: cy, r }});
         }}
 
         chartStats.textContent = `산점도 표시: ${{plottedPoints.length.toLocaleString("ko-KR")}}종목 (범위 외/결측 제외: ${{omittedCount.toLocaleString("ko-KR")}}종목 · 범위 PER 0~40, ROE -20%~45%)`;
 
         if (plottedPoints.length === 0) {{
-          ctx.fillStyle = "#94a3b8";
+          ctx.fillStyle = "#8B949E";
           ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText("현재 조건에서 산점도에 표시할 유효 PER·ROE 데이터가 없습니다.", pad.left + plotW / 2, pad.top + plotH / 2);
@@ -2271,14 +2354,14 @@ def generate_screener_html(
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
           if (isVal) {{
-            ctx.fillStyle = "rgba(16, 185, 129, 0.85)";
-            ctx.strokeStyle = "rgba(167, 243, 208, 0.9)";
+            ctx.fillStyle = "rgba(63, 185, 80, 0.82)";
+            ctx.strokeStyle = "rgba(63, 185, 80, 0.95)";
           }} else if (s.market === "KOSPI") {{
-            ctx.fillStyle = "rgba(56, 189, 248, 0.58)";
-            ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+            ctx.fillStyle = "rgba(88, 166, 255, 0.52)";
+            ctx.strokeStyle = "rgba(88, 166, 255, 0.8)";
           }} else {{
-            ctx.fillStyle = "rgba(167, 139, 250, 0.58)";
-            ctx.strokeStyle = "rgba(167, 139, 250, 0.85)";
+            ctx.fillStyle = "rgba(163, 113, 247, 0.52)";
+            ctx.strokeStyle = "rgba(163, 113, 247, 0.8)";
           }}
           ctx.lineWidth = 1;
           ctx.fill();
@@ -2289,9 +2372,9 @@ def generate_screener_html(
           const pt = plottedPoints.find((p) => p.stock === hoveredStock);
           if (pt) {{
             ctx.beginPath();
-            ctx.arc(pt.x, pt.y, pt.r + 3.5, 0, Math.PI * 2);
-            ctx.strokeStyle = "#f8fafc";
-            ctx.lineWidth = 2;
+            ctx.arc(pt.x, pt.y, pt.r + 3, 0, Math.PI * 2);
+            ctx.strokeStyle = "#E6EDF3";
+            ctx.lineWidth = 1.5;
             ctx.stroke();
           }}
         }}
