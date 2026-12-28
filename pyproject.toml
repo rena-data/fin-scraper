@@ -3,7 +3,7 @@ name = "fin-scraper"
 version = "0.2.0"
 description = "국내 주식시장(KOSPI/KOSDAQ) 전종목 HTTP 스크래퍼 및 투자지표 스크리닝 도구"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "PolyForm-Noncommercial-1.0.0" }
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.32.0",

@@ -60,7 +60,7 @@ fin-scraper/
 │   └── test_report_enhancements.py# 상대 밸류에이션, Watchlist, 상세 드로어, diff 연동 테스트 (7개)
 ├── pyproject.toml                 # 프로젝트 메타데이터 및 pytest / ruff 설정
 ├── requirements.txt
-├── LICENSE                        # MIT License
+├── LICENSE                        # PolyForm Noncommercial License 1.0.0
 └── .gitignore
 ```
 
@@ -154,7 +154,7 @@ jupyter notebook practice_notebook.ipynb
 - **시계열 스냅샷 변동 추적 (`snapshot_diff.py`)**: JSON/CSV 스냅샷 간 저평가 우량주 진입·이탈, 외국인 순유입, PER 압축, 시가총액 순위 상승을 계산하는 비교 엔진과 `--prev` CLI 연동을 추가했습니다.
 - **시장 대비 상대 밸류에이션**: `KOSPI`/`KOSDAQ` 시장별 양수 PER 중앙값 및 개별 종목 `per_discount_pct`(시장 대비 할인율)를 산출해 절대 지표의 한계를 보완했습니다.
 - **독립 실행형 다크 인터랙티브 HTML 스크리너 리포트 (`report_generator.py`)**: 제로 의존성 단일 HTML에 PER×ROE 4사분면 산점도, 프리셋 필터, `localStorage` ⭐ 관심종목 필터, 슬라이드오버 종목 상세 드로어, 스냅샷 변동 추적 섹션 및 XSS 방어 이스케이프를 구현했습니다.
-- **주간 자동화 & 테스트 품질 강화**: 주간 리포트 워크플로우(`.github/workflows/weekly-report.yml`), Python 3.11/3.12 CI, 단위 테스트 **33개 통과(`pytest`)** 및 `ruff` **0 errors**, MIT License를 정비했습니다.
+- **주간 자동화 & 테스트 품질 강화**: 주간 리포트 워크플로우(`.github/workflows/weekly-report.yml`), Python 3.11/3.12 CI, 단위 테스트 **47개 통과(`pytest`)** 및 `ruff` **0 errors**, PolyForm Noncommercial 1.0.0 라이선스를 정비했습니다.
 
 ## 단계별 학습 경로
 
@@ -195,4 +195,4 @@ jupyter notebook practice_notebook.ipynb
 
 ## 라이선스
 
-이 프로젝트는 [MIT License](LICENSE)를 따릅니다.
+이 프로젝트는 [PolyForm Noncommercial License 1.0.0](LICENSE)을 따릅니다 (개인 학습·연구 등 비상업적 용도 허용, 상업적 이용 금지).
