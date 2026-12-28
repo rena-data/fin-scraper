@@ -6,3 +6,8 @@ __pycache__/
 *.egg-info/
 .ipynb_checkpoints/
 docs/
+
+# Runtime-generated live scraper outputs
+04_krx_scraper/output/live_market_data_*.json
+04_krx_scraper/output/screener_report.html
+
