@@ -33,6 +33,8 @@ from typing import Any
 
 from report_generator import generate_screener_html
 from snapshot_diff import diff_snapshots, load_snapshot
+from strategy_backtest import ScreenerRule, run_strategy_backtest
+from timeseries_db import TimeSeriesStore, summarize_sectors
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +397,22 @@ class LiveRefreshService:
             }
         return read_snapshot_payload(latest)
 
+    def get_analytics_payload(self) -> dict[str, Any]:
+        """output_dir의 다중 스냅샷을 SQLite에 적재해 섹터 요약과 전략 백테스트 결과를 반환한다."""
+        with TimeSeriesStore(":memory:") as store:
+            ingested = store.ingest_directory(self.output_dir)
+            sector_summary = store.get_sector_summary() if ingested else []
+            backtest_result = (
+                run_strategy_backtest(store, ScreenerRule())
+                if len(ingested) >= 2
+                else None
+            )
+            return {
+                "snapshot_dates": [date_str for date_str, _ in ingested],
+                "sector_summary": sector_summary,
+                "backtest": backtest_result,
+            }
+
     def ensure_report_html(self) -> str:
         """screener_report.html이 존재하면 읽고, 없으면 최신 스냅샷으로부터 생성한다."""
         if self.report_path.exists():
@@ -417,11 +435,18 @@ class LiveRefreshService:
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 logger.warning("이전 스냅샷 비교 실패: %s", exc)
 
+        analytics = self.get_analytics_payload()
+        sector_summary = analytics["sector_summary"] or summarize_sectors(
+            latest_payload["stocks"]
+        )
+
         return generate_screener_html(
             latest_payload["stocks"],
             output_path=self.report_path,
             collected_at=latest_payload.get("updated_at"),
             diff_data=diff_data,
+            sector_summary=sector_summary,
+            backtest_result=analytics["backtest"],
             live_mode=True,
         )
 
@@ -478,11 +503,16 @@ class LiveRefreshService:
                 else None
             )
 
+            analytics = self.get_analytics_payload()
+            sector_summary = analytics["sector_summary"] or summarize_sectors(stocks)
+
             generate_screener_html(
                 stocks,
                 output_path=self.report_path,
                 collected_at=updated_at,
                 diff_data=diff_data,
+                sector_summary=sector_summary,
+                backtest_result=analytics["backtest"],
                 live_mode=True,
             )
 
@@ -600,6 +630,18 @@ class LiveScreenerRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, payload)
             except Exception as exc:
                 logger.exception("/api/stocks 처리 실패")
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"ok": False, "error": str(exc)},
+                )
+            return
+
+        if route == "/api/backtest":
+            try:
+                payload = self.server.service.get_analytics_payload()
+                self._send_json(HTTPStatus.OK, payload)
+            except Exception as exc:
+                logger.exception("/api/backtest 처리 실패")
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"ok": False, "error": str(exc)},

@@ -22,6 +22,7 @@ from statistics import median
 from typing import Any
 
 from snapshot_diff import diff_snapshots, load_snapshot
+from timeseries_db import enrich_sector_relative_valuation, summarize_sectors
 
 
 def _to_float_or_none(value: Any) -> float | None:
@@ -388,6 +389,176 @@ def _render_diff_section(diff_data: Mapping[str, Any] | None) -> str:
     </section>"""
 
 
+def _render_sector_and_backtest_section(
+    sector_summary: Sequence[Mapping[str, Any]] | None,
+    backtest_result: Mapping[str, Any] | None,
+) -> str:
+    """섹터 상대 밸류에이션 및 전략 백테스트 요약 섹션을 XSS-safe 다크 테마 HTML로 렌더링한다."""
+    sectors = list(sector_summary or [])
+    if not sectors and not backtest_result:
+        return ""
+
+    # 1. 섹터 상대 밸류에이션 테이블
+    if sectors:
+        sector_rows: list[str] = []
+        for row in sectors[:10]:
+            sec_name = _esc(row.get("sector") or "-")
+            count = _to_int(row.get("stock_count"), 0)
+            med_per = _fmt_optional_float(row.get("sector_median_per"), "x")
+            med_roe = _fmt_optional_float(row.get("sector_median_roe"), "%")
+            avg_q = _fmt_optional_float(row.get("avg_quality_score"), "")
+            uv_cnt = _to_int(row.get("undervalued_count"), 0)
+            top_pick = row.get("top_pick")
+            if isinstance(top_pick, Mapping) and top_pick.get("name"):
+                tp_name = _esc(top_pick.get("name"))
+                tp_disc = _fmt_optional_float(
+                    top_pick.get("sector_per_discount_pct"), "%", signed=True
+                )
+                top_pick_html = (
+                    f'<span class="stock-name">{tp_name}</span>'
+                    f'<span class="stock-code">할인 {_esc(tp_disc)}</span>'
+                )
+            else:
+                top_pick_html = '<span class="diff-empty">-</span>'
+
+            sector_rows.append(
+                "<tr>"
+                f"<td><strong>{sec_name}</strong></td>"
+                f"<td>{count:,}</td>"
+                f"<td>{_esc(med_per)}</td>"
+                f"<td>{_esc(med_roe)}</td>"
+                f"<td>{_esc(avg_q)}</td>"
+                f'<td class="diff-pos">{uv_cnt:,}</td>'
+                f'<td style="text-align:left;">{top_pick_html}</td>'
+                "</tr>"
+            )
+        sector_tbody = "".join(sector_rows)
+    else:
+        sector_tbody = (
+            '<tr><td colspan="7" class="empty-state">섹터 요약 데이터가 없습니다.</td></tr>'
+        )
+
+    # 2. 전략 백테스트 요약
+    if backtest_result and _to_int(backtest_result.get("period_count"), 0) > 0:
+        rule = backtest_result.get("rule") or {}
+        rule_name = _esc(rule.get("name") or "저평가 우량주 전략")
+        cum_ret = _to_float_or_none(backtest_result.get("cumulative_return_pct")) or 0.0
+        bench_ret = _to_float_or_none(backtest_result.get("benchmark_cumulative_return_pct")) or 0.0
+        excess_ret = _to_float_or_none(backtest_result.get("excess_return_pct")) or 0.0
+        hit_rate = _to_float_or_none(backtest_result.get("hit_rate_pct")) or 0.0
+        mdd = _to_float_or_none(backtest_result.get("max_drawdown_pct")) or 0.0
+        period_count = _to_int(backtest_result.get("period_count"), 0)
+        total_trades = _to_int(backtest_result.get("total_trades"), 0)
+        winning_trades = _to_int(backtest_result.get("winning_trades"), 0)
+
+        ret_cls = "diff-pos" if cum_ret >= 0 else "quant-neg"
+        alpha_cls = "diff-pos" if excess_ret >= 0 else "quant-neg"
+
+        period_rows: list[str] = []
+        for p in backtest_result.get("periods") or []:
+            e_date = _esc(p.get("entry_date") or "-")
+            x_date = _esc(p.get("exit_date") or "-")
+            matched = _to_int(p.get("matched_count"), 0)
+            s_ret = _to_float_or_none(p.get("strategy_return_pct")) or 0.0
+            b_ret = _to_float_or_none(p.get("benchmark_return_pct")) or 0.0
+            a_ret = _to_float_or_none(p.get("alpha_pct")) or 0.0
+            p_hit = _to_float_or_none(p.get("hit_rate_pct")) or 0.0
+            s_cls = "diff-pos" if s_ret >= 0 else "quant-neg"
+            a_cls = "diff-pos" if a_ret >= 0 else "quant-neg"
+            period_rows.append(
+                "<tr>"
+                f"<td>{e_date} → {x_date}</td>"
+                f"<td>{matched:,}종목</td>"
+                f'<td class="{s_cls}">{_esc(_fmt_optional_float(s_ret, "%", signed=True))}</td>'
+                f"<td>{_esc(_fmt_optional_float(b_ret, '%', signed=True))}</td>"
+                f'<td class="{a_cls}">{_esc(_fmt_optional_float(a_ret, "%p", signed=True))}</td>'
+                f"<td>{_esc(_fmt_optional_float(p_hit, '%'))}</td>"
+                "</tr>"
+            )
+
+        backtest_html = f"""
+        <div class="diff-subpanel" id="strategy-backtest-panel">
+          <h3 class="diff-subtitle">전략 백테스트 요약 · {rule_name} ({period_count:,}개 리밸런싱 구간)</h3>
+          <div class="quant-mini-grid">
+            <div class="quant-mini-card">
+              <span class="kpi-label">전략 누적 수익률</span>
+              <span class="quant-mini-val {ret_cls}" id="bt-cum-return">{_esc(_fmt_optional_float(cum_ret, "%", signed=True))}</span>
+              <span class="kpi-sub">벤치마크 {_esc(_fmt_optional_float(bench_ret, "%", signed=True))}</span>
+            </div>
+            <div class="quant-mini-card">
+              <span class="kpi-label">벤치마크 대비 Alpha</span>
+              <span class="quant-mini-val {alpha_cls}" id="bt-alpha">{_esc(_fmt_optional_float(excess_ret, "%p", signed=True))}</span>
+              <span class="kpi-sub">동일가중 시장 대비 초과수익</span>
+            </div>
+            <div class="quant-mini-card">
+              <span class="kpi-label">승률 (Hit Rate)</span>
+              <span class="quant-mini-val" id="bt-hit-rate">{_esc(_fmt_optional_float(hit_rate, "%"))}</span>
+              <span class="kpi-sub">{winning_trades:,}승 / {total_trades:,}건</span>
+            </div>
+            <div class="quant-mini-card">
+              <span class="kpi-label">최대 낙폭 (MDD)</span>
+              <span class="quant-mini-val quant-neg" id="bt-mdd">{_esc(_fmt_optional_float(mdd, "%"))}</span>
+              <span class="kpi-sub">누적 자산곡선 기준</span>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top: 10px;">
+            <table class="diff-table" id="backtest-periods-table">
+              <thead>
+                <tr>
+                  <th>리밸런싱 구간</th>
+                  <th>매칭 종목</th>
+                  <th>전략 수익률</th>
+                  <th>벤치마크</th>
+                  <th>초과수익</th>
+                  <th>구간 승률</th>
+                </tr>
+              </thead>
+              <tbody>{"".join(period_rows)}</tbody>
+            </table>
+          </div>
+        </div>"""
+    else:
+        backtest_html = """
+        <div class="diff-subpanel" id="strategy-backtest-panel">
+          <h3 class="diff-subtitle">전략 백테스트 요약</h3>
+          <p class="diff-empty" style="margin: 6px 0 0;">다중 일자 스냅샷이 2개 이상 축적되면 저평가 우량주 전략의 포워드 수익률·승률·MDD 백테스트 요약이 자동 표시됩니다.</p>
+        </div>"""
+
+    return f"""
+    <section class="panel" id="sector-backtest-section" aria-label="섹터 상대 밸류에이션 및 전략 백테스트 요약">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">섹터 상대 밸류에이션 &amp; 전략 백테스트 요약</h2>
+          <p class="panel-desc">동일 섹터 중앙값 PER/ROE 대비 상대 할인율·퀄리티 점수와 다중 스냅샷 기반 스크리너 전략 포워드 백테스트 결과입니다.</p>
+        </div>
+        <div class="diff-summary-row">
+          <span class="diff-chip">분석 섹터 <strong>{len(sectors):,}</strong></span>
+        </div>
+      </div>
+
+      <div class="diff-subpanel" style="margin-bottom: 12px;">
+        <h3 class="diff-subtitle">섹터별 상대 밸류에이션 현황 (시가총액 상위 섹터)</h3>
+        <div class="table-wrap">
+          <table class="diff-table" id="sector-valuation-table">
+            <thead>
+              <tr>
+                <th>섹터</th>
+                <th>종목수</th>
+                <th>중앙 PER</th>
+                <th>중앙 ROE</th>
+                <th>평균 퀄리티</th>
+                <th>섹터 저평가</th>
+                <th style="text-align:left;">대표 저평가 종목</th>
+              </tr>
+            </thead>
+            <tbody>{sector_tbody}</tbody>
+          </table>
+        </div>
+      </div>
+      {backtest_html}
+    </section>"""
+
+
 def generate_screener_html(
     stocks: Sequence[Mapping[str, Any] | Any],
     output_path: str | os.PathLike[str] | None = None,
@@ -395,6 +566,8 @@ def generate_screener_html(
     title: str = "KRX 종목 스크리너 리포트",
     collected_at: str | None = None,
     diff_data: Mapping[str, Any] | None = None,
+    sector_summary: Sequence[Mapping[str, Any]] | None = None,
+    backtest_result: Mapping[str, Any] | None = None,
     live_mode: bool = False,
 ) -> str:
     """
@@ -411,8 +584,13 @@ def generate_screener_html(
     Returns:
         생성된 전체 HTML 문자열.
     """
-    enriched = enrich_relative_valuation(stocks)
+    enriched = enrich_sector_relative_valuation(enrich_relative_valuation(stocks))
     kpis = compute_summary_kpis(enriched)
+    resolved_sector_summary = (
+        list(sector_summary)
+        if sector_summary is not None
+        else (summarize_sectors(enriched) if enriched else [])
+    )
 
     timestamp = collected_at or datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z").strip()
     escaped_title = html.escape(title, quote=True)
@@ -428,6 +606,10 @@ def generate_screener_html(
     stocks_json = _safe_json_for_html(enriched)
     diff_json = _safe_json_for_html(diff_data) if diff_data is not None else "null"
     diff_section_html = _render_diff_section(diff_data)
+    sector_backtest_section_html = _render_sector_and_backtest_section(
+        resolved_sector_summary,
+        backtest_result,
+    )
     mode_label = "Live Refresh" if live_mode else "Standalone"
 
     live_css = (
@@ -1249,6 +1431,35 @@ def generate_screener_html(
       font-size: 12.5px;
       color: var(--muted);
     }}
+    .quant-mini-grid {{
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }}
+    @media (max-width: 860px) {{
+      .quant-mini-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }}
+    }}
+    .quant-mini-card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }}
+    .quant-mini-val {{
+      font-size: 1.18rem;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }}
+    .quant-neg {{
+      color: var(--fall);
+    }}
     .diff-table thead th {{
       cursor: default;
       text-align: right;
@@ -1502,6 +1713,7 @@ def generate_screener_html(
       </article>
     </section>
 {diff_section_html}
+{sector_backtest_section_html}
     <section class="panel" aria-label="PER ROE 4사분면 산점도">
       <div class="panel-header">
         <div>
